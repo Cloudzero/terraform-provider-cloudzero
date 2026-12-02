@@ -260,6 +260,53 @@ func TestFlattenMonitor_RejectsMultipleSlackChannels(t *testing.T) {
 	}
 }
 
+func TestBuildCreateRequest(t *testing.T) {
+	ctx := context.Background()
+	var diags diag.Diagnostics
+
+	t.Run("anomaly monitor omits detection_type and empty threshold", func(t *testing.T) {
+		plan := MonitorResourceModel{
+			Name:          types.StringValue("anomaly"),
+			DetectionType: types.StringValue("anomaly"),
+			CostType:      types.StringValue("REAL_COST"),
+			Enabled:       types.BoolValue(true),
+		}
+		req := buildCreateRequest(ctx, plan, &diags)
+		got, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"monitor_name":"anomaly","cost_type":"REAL_COST","is_enabled":true}`
+		if string(got) != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("trend monitor without threshold sends empty threshold object to suppress API default", func(t *testing.T) {
+		plan := MonitorResourceModel{
+			Name:           types.StringValue("trend"),
+			DetectionType:  types.StringValue("trend"),
+			CostType:       types.StringValue("REAL_COST"),
+			Enabled:        types.BoolValue(true),
+			TrendBasis:     types.StringValue("week_over_week"),
+			TrendGrowthPct: types.Float64Value(20),
+		}
+		req := buildCreateRequest(ctx, plan, &diags)
+		got, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"monitor_name":"trend","detection_type":"trend","cost_type":"REAL_COST","is_enabled":true,"threshold":{},"trend_basis":"week_over_week","trend_growth_pct":20}`
+		if string(got) != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+
+	if diags.HasError() {
+		t.Fatal(diags)
+	}
+}
+
 func TestBuildUpdateRequest_SendsOnlyChangedFields(t *testing.T) {
 	ctx := context.Background()
 	var state MonitorResourceModel

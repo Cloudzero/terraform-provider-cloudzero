@@ -187,6 +187,40 @@ func expandNotifications(ctx context.Context, n *MonitorNotificationsModel, diag
 	return channels
 }
 
+// buildCreateRequest builds the POST /v2/monitors body from the planned model.
+func buildCreateRequest(ctx context.Context, plan MonitorResourceModel, diags *diag.Diagnostics) client.CreateMonitorRequest {
+	detectionType := plan.DetectionType.ValueString()
+	var reqDetectionType string
+	if detectionType != anomalyDetectionType {
+		reqDetectionType = detectionType
+	}
+	threshold := expandThreshold(plan.Threshold)
+	if detectionType == trendDetectionType && threshold == nil {
+		// Omitting threshold on a new trend monitor gives it the API's $1,000 default;
+		// sending an empty object sets min_cost_impact to null so it alerts on trend_growth_pct alone.
+		threshold = &client.MonitorThreshold{}
+	}
+
+	return client.CreateMonitorRequest{
+		Name:                      plan.Name.ValueString(),
+		Description:               plan.Description.ValueStringPointer(),
+		DetectionType:             reqDetectionType,
+		CostType:                  plan.CostType.ValueString(),
+		FilterSet:                 expandFilter(ctx, plan.Filter, diags),
+		GroupBy:                   expandGroupBy(ctx, plan.GroupBy, diags),
+		IsEnabled:                 plan.Enabled.ValueBool(),
+		Threshold:                 threshold,
+		ComparisonOperator:        plan.ComparisonOperator.ValueStringPointer(),
+		EvaluationBasis:           plan.EvaluationBasis.ValueStringPointer(),
+		ThresholdTriggerValue:     plan.ThresholdTriggerValue.ValueFloat64Pointer(),
+		WarningLevels:             expandWarningLevels(ctx, plan.WarningLevels, diags),
+		TrendBasis:                plan.TrendBasis.ValueStringPointer(),
+		TrendGrowthPct:            plan.TrendGrowthPct.ValueFloat64Pointer(),
+		ForecastHorizon:           plan.ForecastHorizon.ValueStringPointer(),
+		ForecastRecoveryBufferPct: plan.ForecastRecoveryBufferPct.ValueFloat64Pointer(),
+	}
+}
+
 // buildUpdateRequest sends only the fields that changed. Sending filter_set makes the API re-check
 // it against cost data, so an unrelated edit like a rename must not include it.
 func buildUpdateRequest(ctx context.Context, plan, state MonitorResourceModel, diags *diag.Diagnostics) (client.UpdateMonitorRequest, bool) {

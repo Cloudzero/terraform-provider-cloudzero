@@ -103,7 +103,8 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 					stringplanmodifier.RequiresReplaceIf(
 						func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
 							// Do not replace an existing anomaly monitor upgraded from an older state where detection_type was not stored yet.
-							resp.RequiresReplace = !req.StateValue.IsNull() && req.StateValue.ValueString() != "" && !req.PlanValue.Equal(req.StateValue)
+							resp.RequiresReplace = !req.PlanValue.Equal(req.StateValue) &&
+								!(req.StateValue.IsNull() && req.PlanValue.ValueString() == anomalyDetectionType)
 						},
 						"Changing detection_type forces a new monitor to be created.",
 						"Changing `detection_type` forces a new monitor to be created.",
@@ -267,36 +268,7 @@ func (r *MonitorResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	detectionType := plan.DetectionType.ValueString()
-	var reqDetectionType string
-	if detectionType != anomalyDetectionType {
-		reqDetectionType = detectionType
-	}
-	threshold := expandThreshold(plan.Threshold)
-	if detectionType == trendDetectionType && threshold == nil {
-		// Omitting threshold on a new trend monitor gives it the API's $1,000 default;
-		// sending an empty object sets min_cost_impact to null so it alerts on trend_growth_pct alone.
-		threshold = &client.MonitorThreshold{}
-	}
-
-	apiReq := client.CreateMonitorRequest{
-		Name:                      plan.Name.ValueString(),
-		Description:               plan.Description.ValueStringPointer(),
-		DetectionType:             reqDetectionType,
-		CostType:                  plan.CostType.ValueString(),
-		FilterSet:                 expandFilter(ctx, plan.Filter, &resp.Diagnostics),
-		GroupBy:                   expandGroupBy(ctx, plan.GroupBy, &resp.Diagnostics),
-		IsEnabled:                 plan.Enabled.ValueBool(),
-		Threshold:                 threshold,
-		ComparisonOperator:        plan.ComparisonOperator.ValueStringPointer(),
-		EvaluationBasis:           plan.EvaluationBasis.ValueStringPointer(),
-		ThresholdTriggerValue:     plan.ThresholdTriggerValue.ValueFloat64Pointer(),
-		WarningLevels:             expandWarningLevels(ctx, plan.WarningLevels, &resp.Diagnostics),
-		TrendBasis:                plan.TrendBasis.ValueStringPointer(),
-		TrendGrowthPct:            plan.TrendGrowthPct.ValueFloat64Pointer(),
-		ForecastHorizon:           plan.ForecastHorizon.ValueStringPointer(),
-		ForecastRecoveryBufferPct: plan.ForecastRecoveryBufferPct.ValueFloat64Pointer(),
-	}
+	apiReq := buildCreateRequest(ctx, plan, &resp.Diagnostics)
 	notifications := plan.Notifications
 	channels := expandNotifications(ctx, notifications, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {

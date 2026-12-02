@@ -107,6 +107,16 @@ func TestAccMonitorResource_basic(t *testing.T) {
 				ImportStateVerify: true,
 			},
 			{
+				Config:           testAccMonitorTrendMinimalConfig(rName),
+				ConfigPlanChecks: noChanges,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(testResource, "detection_type", "trend"),
+					resource.TestCheckResourceAttr(testResource, "trend_basis", "week_over_week"),
+					resource.TestCheckResourceAttr(testResource, "trend_growth_pct", "20"),
+					resource.TestCheckNoResourceAttr(testResource, "threshold.%"),
+				),
+			},
+			{
 				Config:           testAccMonitorTrendConfig(rName),
 				ConfigPlanChecks: noChanges,
 				Check: resource.ComposeAggregateTestCheckFunc(
@@ -229,6 +239,17 @@ resource "cloudzero_monitor" "test" {
   evaluation_basis        = "rolling_7d"
   threshold_trigger_value = 50000
   warning_levels          = [50, 80]
+}
+`, name)
+}
+
+func testAccMonitorTrendMinimalConfig(name string) string {
+	return fmt.Sprintf(`
+resource "cloudzero_monitor" "test" {
+  name             = %q
+  detection_type   = "trend"
+  cost_type        = "ON_DEMAND_COST"
+  trend_growth_pct = 20
 }
 `, name)
 }
