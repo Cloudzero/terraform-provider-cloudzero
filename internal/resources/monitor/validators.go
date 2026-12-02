@@ -17,6 +17,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
+var detectionTypes = []string{
+	anomalyDetectionType,
+	thresholdDetectionType,
+	trendDetectionType,
+	forecastDetectionType,
+}
+
 var costTypes = []string{
 	"REAL_COST",
 	"AMORTIZED_COST",
@@ -30,10 +37,33 @@ var costTypes = []string{
 
 var thresholdOperators = []string{"AND", "OR"}
 
-// Write-side bounds the API enforces on threshold settings; outside them create and update return 422.
+var comparisonOperators = []string{operatorAbove, "below"}
+
+var evaluationBases = []string{
+	"rolling_7d",
+	"rolling_14d",
+	"rolling_30d",
+	"month_to_date",
+	"year_to_date",
+}
+
+var trendBases = []string{
+	defaultTrendBasis,
+	"month_over_month",
+	"rolling_30d",
+}
+
+var forecastHorizons = []string{defaultForecastHorizon}
+
+// Write-side bounds the API enforces on threshold and monitor settings; outside them create and update return 422.
 const (
-	minPercentage       = 0.01
-	maxThresholdSetting = 1e12
+	minPercentage                = 0.01
+	minTriggerValue              = 0.01
+	maxThresholdSetting          = 1e12
+	maxForecastRecoveryBufferPct = 100
+	maxWarningLevels             = 5
+	minWarningLevel              = 1
+	maxWarningLevel              = 99
 )
 
 // Same pattern the API enforces: a Slack conversation ID, never a channel name.
@@ -58,14 +88,244 @@ func validateMonitor(ctx context.Context, m MonitorResourceModel) diag.Diagnosti
 	if known(m.GroupBy) && len(m.GroupBy.Elements()) > 1 {
 		diags.AddAttributeError(path.Root("group_by"), "Too many group_by dimensions", "A monitor can group by at most one dimension.")
 	}
-
-	if t := m.Threshold; t != nil {
-		diags.Append(validateThreshold(t)...)
-	}
 	if n := m.Notifications; n != nil {
 		diags.Append(validateNotifications(ctx, n)...)
 	}
 
+	if m.DetectionType.IsUnknown() {
+		return diags
+	}
+	detectionType := anomalyDetectionType
+	if !m.DetectionType.IsNull() {
+		detectionType = m.DetectionType.ValueString()
+		if !slices.Contains(detectionTypes, detectionType) {
+			diags.AddAttributeError(path.Root("detection_type"), "Invalid detection_type",
+				fmt.Sprintf("Expected one of: %s, got: %s", strings.Join(detectionTypes, ", "), detectionType))
+			return diags
+		}
+	}
+
+	switch detectionType {
+	case anomalyDetectionType:
+		diags.Append(validateAnomalyMonitor(m)...)
+	case thresholdDetectionType:
+		diags.Append(validateThresholdMonitor(ctx, m)...)
+	case trendDetectionType:
+		diags.Append(validateTrendMonitor(m)...)
+	case forecastDetectionType:
+		diags.Append(validateForecastMonitor(m)...)
+	}
+
+	return diags
+}
+
+func validateAnomalyMonitor(m MonitorResourceModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if t := m.Threshold; t != nil {
+		diags.Append(validateThreshold(t)...)
+	}
+	diags.Append(rejectFieldIfSet(m.ComparisonOperator, "comparison_operator", "threshold and forecast")...)
+	diags.Append(rejectFieldIfSet(m.EvaluationBasis, "evaluation_basis", "threshold")...)
+	diags.Append(rejectFieldIfSet(m.ThresholdTriggerValue, "threshold_trigger_value", "threshold and forecast")...)
+	diags.Append(rejectFieldIfSet(m.WarningLevels, "warning_levels", "threshold")...)
+	diags.Append(rejectFieldIfSet(m.TrendBasis, "trend_basis", "trend")...)
+	diags.Append(rejectFieldIfSet(m.TrendGrowthPct, "trend_growth_pct", "trend")...)
+	diags.Append(rejectFieldIfSet(m.ForecastHorizon, "forecast_horizon", "forecast")...)
+	diags.Append(rejectFieldIfSet(m.ForecastRecoveryBufferPct, "forecast_recovery_buffer_pct", "forecast")...)
+	return diags
+}
+
+func validateThresholdMonitor(ctx context.Context, m MonitorResourceModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	if m.ComparisonOperator.IsNull() {
+		diags.AddAttributeError(path.Root("comparison_operator"), "Missing comparison_operator",
+			"comparison_operator (\"above\" or \"below\") is required for threshold monitors.")
+	} else if known(m.ComparisonOperator) && !slices.Contains(comparisonOperators, m.ComparisonOperator.ValueString()) {
+		diags.AddAttributeError(path.Root("comparison_operator"), "Invalid comparison_operator",
+			fmt.Sprintf("Expected one of: %s, got: %s", strings.Join(comparisonOperators, ", "), m.ComparisonOperator.ValueString()))
+	}
+
+	if m.EvaluationBasis.IsNull() {
+		diags.AddAttributeError(path.Root("evaluation_basis"), "Missing evaluation_basis",
+			fmt.Sprintf("evaluation_basis (%s) is required for threshold monitors.", strings.Join(evaluationBases, ", ")))
+	} else if known(m.EvaluationBasis) && !slices.Contains(evaluationBases, m.EvaluationBasis.ValueString()) {
+		diags.AddAttributeError(path.Root("evaluation_basis"), "Invalid evaluation_basis",
+			fmt.Sprintf("Expected one of: %s, got: %s", strings.Join(evaluationBases, ", "), m.EvaluationBasis.ValueString()))
+	}
+
+	diags.Append(validateTriggerValue(m.ThresholdTriggerValue, "threshold")...)
+
+	if known(m.WarningLevels) {
+		var levels []types.Int64
+		diags.Append(m.WarningLevels.ElementsAs(ctx, &levels, false)...)
+		if known(m.ComparisonOperator) && m.ComparisonOperator.ValueString() != operatorAbove && len(levels) > 0 {
+			diags.AddAttributeError(path.Root("warning_levels"), "Invalid warning_levels",
+				"warning_levels is only supported when comparison_operator is \"above\".")
+		}
+		if len(levels) > maxWarningLevels {
+			diags.AddAttributeError(path.Root("warning_levels"), "Too many warning_levels",
+				fmt.Sprintf("A threshold monitor can have at most %d warning levels.", maxWarningLevels))
+		}
+		var prev int64
+		for i, lvl := range levels {
+			if !known(lvl) {
+				continue
+			}
+			v := lvl.ValueInt64()
+			if v < minWarningLevel || v > maxWarningLevel {
+				diags.AddAttributeError(path.Root("warning_levels"), "Invalid warning_levels value",
+					fmt.Sprintf("Each warning level must be between %d and %d, got %d.", minWarningLevel, maxWarningLevel, v))
+			}
+			if i > 0 && known(levels[i-1]) {
+				if v == prev {
+					diags.AddAttributeError(path.Root("warning_levels"), "Duplicate warning_levels value",
+						fmt.Sprintf("Duplicate warning level %d; warning_levels must not contain repeats.", v))
+				} else if v < prev {
+					diags.AddAttributeError(path.Root("warning_levels"), "Unsorted warning_levels",
+						"warning_levels must be in ascending order.")
+				}
+			}
+			prev = v
+		}
+	}
+
+	if m.Threshold != nil {
+		diags.AddAttributeError(path.Root("threshold"), "Unexpected threshold block",
+			"threshold block is only supported on anomaly and trend monitors; use threshold_trigger_value on threshold monitors.")
+	}
+	diags.Append(rejectFieldIfSet(m.TrendBasis, "trend_basis", "trend")...)
+	diags.Append(rejectFieldIfSet(m.TrendGrowthPct, "trend_growth_pct", "trend")...)
+	diags.Append(rejectFieldIfSet(m.ForecastHorizon, "forecast_horizon", "forecast")...)
+	diags.Append(rejectFieldIfSet(m.ForecastRecoveryBufferPct, "forecast_recovery_buffer_pct", "forecast")...)
+	return diags
+}
+
+func validateTrendMonitor(m MonitorResourceModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	if known(m.TrendBasis) && !slices.Contains(trendBases, m.TrendBasis.ValueString()) {
+		diags.AddAttributeError(path.Root("trend_basis"), "Invalid trend_basis",
+			fmt.Sprintf("Expected one of: %s, got: %s", strings.Join(trendBases, ", "), m.TrendBasis.ValueString()))
+	}
+
+	if m.TrendGrowthPct.IsNull() {
+		diags.AddAttributeError(path.Root("trend_growth_pct"), "Missing trend_growth_pct",
+			"trend_growth_pct is required for trend monitors.")
+	} else if known(m.TrendGrowthPct) {
+		v := m.TrendGrowthPct.ValueFloat64()
+		if v < 0 || v > maxThresholdSetting || (v > 0 && v < minPercentage) {
+			diags.AddAttributeError(path.Root("trend_growth_pct"), "Invalid trend_growth_pct",
+				fmt.Sprintf("Must be 0, or between %g and %.0f.", minPercentage, maxThresholdSetting))
+		}
+		if v == 0 {
+			if m.Threshold == nil || m.Threshold.MinCostImpact.IsNull() {
+				diags.AddAttributeError(path.Root("threshold"), "Missing min_cost_impact",
+					fmt.Sprintf("threshold.min_cost_impact of at least %g is required when trend_growth_pct is 0.", minTriggerValue))
+			} else if known(m.Threshold.MinCostImpact) && m.Threshold.MinCostImpact.ValueFloat64() < minTriggerValue {
+				diags.AddAttributeError(path.Root("threshold").AtName("min_cost_impact"), "Invalid min_cost_impact",
+					fmt.Sprintf("Must be at least %g when trend_growth_pct is 0.", minTriggerValue))
+			}
+		}
+	}
+
+	if t := m.Threshold; t != nil {
+		diags.Append(validateTrendThreshold(t)...)
+	}
+
+	diags.Append(rejectFieldIfSet(m.ComparisonOperator, "comparison_operator", "threshold and forecast")...)
+	diags.Append(rejectFieldIfSet(m.EvaluationBasis, "evaluation_basis", "threshold")...)
+	diags.Append(rejectFieldIfSet(m.ThresholdTriggerValue, "threshold_trigger_value", "threshold and forecast")...)
+	diags.Append(rejectFieldIfSet(m.WarningLevels, "warning_levels", "threshold")...)
+	diags.Append(rejectFieldIfSet(m.ForecastHorizon, "forecast_horizon", "forecast")...)
+	diags.Append(rejectFieldIfSet(m.ForecastRecoveryBufferPct, "forecast_recovery_buffer_pct", "forecast")...)
+	return diags
+}
+
+func validateTrendThreshold(t *MonitorThresholdModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+	p := path.Root("threshold")
+
+	if !t.Percentage.IsNull() {
+		diags.AddAttributeError(p.AtName("percentage"), "Unexpected percentage",
+			"percentage is only supported on anomaly monitors.")
+	}
+	if !t.Operator.IsNull() {
+		diags.AddAttributeError(p.AtName("operator"), "Unexpected operator",
+			"operator is only supported on anomaly monitors.")
+	}
+	if t.MinCostImpact.IsUnknown() {
+		return diags
+	}
+	if t.MinCostImpact.IsNull() {
+		diags.AddAttributeError(p, "Empty threshold",
+			"Set min_cost_impact, or remove the threshold block.")
+		return diags
+	}
+	if v := t.MinCostImpact.ValueFloat64(); v < 0 || v > maxThresholdSetting {
+		diags.AddAttributeError(p.AtName("min_cost_impact"), "Invalid min_cost_impact",
+			fmt.Sprintf("Must be between 0 and %.0f.", maxThresholdSetting))
+	}
+	return diags
+}
+
+func validateForecastMonitor(m MonitorResourceModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	diags.Append(validateTriggerValue(m.ThresholdTriggerValue, "forecast")...)
+
+	if known(m.ComparisonOperator) && m.ComparisonOperator.ValueString() != operatorAbove {
+		diags.AddAttributeError(path.Root("comparison_operator"), "Invalid comparison_operator",
+			"Forecast monitors support only \"above\".")
+	}
+	if known(m.ForecastHorizon) && !slices.Contains(forecastHorizons, m.ForecastHorizon.ValueString()) {
+		diags.AddAttributeError(path.Root("forecast_horizon"), "Invalid forecast_horizon",
+			fmt.Sprintf("Expected one of: %s, got: %s", strings.Join(forecastHorizons, ", "), m.ForecastHorizon.ValueString()))
+	}
+	if known(m.ForecastRecoveryBufferPct) {
+		if v := m.ForecastRecoveryBufferPct.ValueFloat64(); v < 0 || v > maxForecastRecoveryBufferPct {
+			diags.AddAttributeError(path.Root("forecast_recovery_buffer_pct"), "Invalid forecast_recovery_buffer_pct",
+				fmt.Sprintf("Must be between 0 and %d.", maxForecastRecoveryBufferPct))
+		}
+	}
+	if known(m.GroupBy) && len(m.GroupBy.Elements()) > 0 {
+		diags.AddAttributeError(path.Root("group_by"), "Invalid group_by",
+			"group_by is not supported on forecast monitors.")
+	}
+	if m.Threshold != nil {
+		diags.AddAttributeError(path.Root("threshold"), "Unexpected threshold block",
+			"threshold block is only supported on anomaly and trend monitors; use threshold_trigger_value on forecast monitors.")
+	}
+	diags.Append(rejectFieldIfSet(m.EvaluationBasis, "evaluation_basis", "threshold")...)
+	diags.Append(rejectFieldIfSet(m.WarningLevels, "warning_levels", "threshold")...)
+	diags.Append(rejectFieldIfSet(m.TrendBasis, "trend_basis", "trend")...)
+	diags.Append(rejectFieldIfSet(m.TrendGrowthPct, "trend_growth_pct", "trend")...)
+	return diags
+}
+
+func validateTriggerValue(v types.Float64, detectionType string) diag.Diagnostics {
+	var diags diag.Diagnostics
+	p := path.Root("threshold_trigger_value")
+	if v.IsNull() {
+		diags.AddAttributeError(p, "Missing threshold_trigger_value",
+			fmt.Sprintf("threshold_trigger_value is required for %s monitors.", detectionType))
+		return diags
+	}
+	if known(v) {
+		if val := v.ValueFloat64(); val < minTriggerValue || val > maxThresholdSetting {
+			diags.AddAttributeError(p, "Invalid threshold_trigger_value",
+				fmt.Sprintf("Must be between %g and %.0f.", minTriggerValue, maxThresholdSetting))
+		}
+	}
+	return diags
+}
+
+func rejectFieldIfSet(v attr.Value, name, supportedOn string) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if v != nil && !v.IsNull() {
+		diags.AddAttributeError(path.Root(name), fmt.Sprintf("Unexpected %s", name),
+			fmt.Sprintf("%s is only supported on %s monitors.", name, supportedOn))
+	}
 	return diags
 }
 

@@ -32,18 +32,27 @@ type MonitorResource struct {
 }
 
 type MonitorResourceModel struct {
-	ID            types.String               `tfsdk:"id"`
-	Name          types.String               `tfsdk:"name"`
-	Description   types.String               `tfsdk:"description"`
-	Filter        types.Map                  `tfsdk:"filter"`
-	GroupBy       types.List                 `tfsdk:"group_by"`
-	CostType      types.String               `tfsdk:"cost_type"`
-	Enabled       types.Bool                 `tfsdk:"enabled"`
-	Threshold     *MonitorThresholdModel     `tfsdk:"threshold"`
-	Notifications *MonitorNotificationsModel `tfsdk:"notifications"`
-	OwnerID       types.String               `tfsdk:"owner_id"`
-	CreatedAt     types.String               `tfsdk:"created_at"`
-	UpdatedAt     types.String               `tfsdk:"updated_at"`
+	ID                        types.String               `tfsdk:"id"`
+	Name                      types.String               `tfsdk:"name"`
+	Description               types.String               `tfsdk:"description"`
+	DetectionType             types.String               `tfsdk:"detection_type"`
+	Filter                    types.Map                  `tfsdk:"filter"`
+	GroupBy                   types.List                 `tfsdk:"group_by"`
+	CostType                  types.String               `tfsdk:"cost_type"`
+	Enabled                   types.Bool                 `tfsdk:"enabled"`
+	Threshold                 *MonitorThresholdModel     `tfsdk:"threshold"`
+	ComparisonOperator        types.String               `tfsdk:"comparison_operator"`
+	EvaluationBasis           types.String               `tfsdk:"evaluation_basis"`
+	ThresholdTriggerValue     types.Float64              `tfsdk:"threshold_trigger_value"`
+	WarningLevels             types.List                 `tfsdk:"warning_levels"`
+	TrendBasis                types.String               `tfsdk:"trend_basis"`
+	TrendGrowthPct            types.Float64              `tfsdk:"trend_growth_pct"`
+	ForecastHorizon           types.String               `tfsdk:"forecast_horizon"`
+	ForecastRecoveryBufferPct types.Float64              `tfsdk:"forecast_recovery_buffer_pct"`
+	Notifications             *MonitorNotificationsModel `tfsdk:"notifications"`
+	OwnerID                   types.String               `tfsdk:"owner_id"`
+	CreatedAt                 types.String               `tfsdk:"created_at"`
+	UpdatedAt                 types.String               `tfsdk:"updated_at"`
 }
 
 type MonitorThresholdModel struct {
@@ -67,8 +76,8 @@ func (r *MonitorResource) Metadata(_ context.Context, req resource.MetadataReque
 
 func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a CloudZero anomaly monitor. Monitors created by CloudZero (system monitors) cannot be managed with Terraform.\n\n" +
-			"CloudZero rejects a monitor whose filter matches no cost data, and a monitor whose detection settings (filter, grouping, cost type, and threshold) match an existing monitor. To manage an existing monitor, import it.",
+		Description: "Manages a CloudZero cost monitor (anomaly, threshold, trend, or forecast). Monitors created by CloudZero (system monitors) cannot be managed with Terraform.\n\n" +
+			"CloudZero rejects a monitor whose filter matches no cost data, and a monitor whose detection settings (detection type and its fields, filter, grouping, cost type, and threshold) match an existing monitor. To manage an existing monitor, import it.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,
@@ -85,6 +94,23 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Optional:    true,
 				Description: "Monitor description, up to 1000 characters.",
 			},
+			"detection_type": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(anomalyDetectionType),
+				Description: "Detection type: " + strings.Join(detectionTypes, ", ") + ". Defaults to anomaly. Changing this forces a new monitor to be created.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplaceIf(
+						func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+							// Do not replace an existing anomaly monitor upgraded from an older state where detection_type was not stored yet.
+							resp.RequiresReplace = !req.PlanValue.Equal(req.StateValue) &&
+								!(req.StateValue.IsNull() && req.PlanValue.ValueString() == anomalyDetectionType)
+						},
+						"Changing detection_type forces a new monitor to be created.",
+						"Changing `detection_type` forces a new monitor to be created.",
+					),
+				},
+			},
 			"filter": schema.MapAttribute{
 				Optional:    true,
 				Description: "Spend to watch. Map of dimension ID (e.g. \"services\", \"accounts\", or \"costcontext:Team\") to the values to match. Prefix a dimension ID with \"!\" to exclude its values, \"&\" for case-insensitive partial matching, or both. Omit to watch all spend.",
@@ -92,7 +118,7 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			},
 			"group_by": schema.ListAttribute{
 				Optional:    true,
-				Description: "Dimension ID (e.g. \"accounts\") to group by, detecting anomalies per value of that dimension. At most one dimension.",
+				Description: "Dimension ID (e.g. \"accounts\") to group by, evaluating spend per value of that dimension. At most one dimension. Not supported on forecast monitors.",
 				ElementType: types.StringType,
 			},
 			"cost_type": schema.StringAttribute{
@@ -106,6 +132,55 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Computed:    true,
 				Default:     booldefault.StaticBool(true),
 				Description: "Whether the monitor runs. Defaults to true.",
+			},
+			"comparison_operator": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Description: "Threshold and forecast monitors only: alert when spend goes \"above\" or \"below\" threshold_trigger_value. Required for threshold monitors; forecast monitors support only \"above\" (the default).",
+				PlanModifiers: []planmodifier.String{
+					defaultForDetectionTypeString(forecastDetectionType, operatorAbove),
+				},
+			},
+			"evaluation_basis": schema.StringAttribute{
+				Optional:    true,
+				Description: "Threshold monitors only (required): window whose total spend is compared to threshold_trigger_value: " + strings.Join(evaluationBases, ", ") + ".",
+			},
+			"threshold_trigger_value": schema.Float64Attribute{
+				Optional:    true,
+				Description: "Threshold and forecast monitors only (required): dollar amount spend is compared to (0.01 to 1000000000000). On a threshold monitor, warning_levels are percentages of this amount, and it always alerts at 100%.",
+			},
+			"warning_levels": schema.ListAttribute{
+				Optional:    true,
+				Description: "Threshold monitors with comparison_operator \"above\" only: whole percentages (1 to 99, at most 5, in ascending order with no repeats) of threshold_trigger_value at which to warn before the alert at 100%.",
+				ElementType: types.Int64Type,
+			},
+			"trend_basis": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Description: "Trend monitors only: period compared: " + strings.Join(trendBases, ", ") + ". Defaults to week_over_week on trend monitors.",
+				PlanModifiers: []planmodifier.String{
+					defaultForDetectionTypeString(trendDetectionType, defaultTrendBasis),
+				},
+			},
+			"trend_growth_pct": schema.Float64Attribute{
+				Optional:    true,
+				Description: "Trend monitors only (required): growth in spend, in percent, over trend_basis that raises an incident (0, or 0.01 to 1000000000000). 0 alerts on the dollar change alone and requires threshold.min_cost_impact of at least 0.01.",
+			},
+			"forecast_horizon": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Description: "Forecast monitors only: period whose projected total spend is compared to threshold_trigger_value: " + strings.Join(forecastHorizons, ", ") + ". Defaults to month_to_date on forecast monitors.",
+				PlanModifiers: []planmodifier.String{
+					defaultForDetectionTypeString(forecastDetectionType, defaultForecastHorizon),
+				},
+			},
+			"forecast_recovery_buffer_pct": schema.Float64Attribute{
+				Optional:    true,
+				Computed:    true,
+				Description: "Forecast monitors only: how far, in percent (0 to 100), the projection must fall back below threshold_trigger_value before an open incident counts as recovered. Defaults to 5 on forecast monitors.",
+				PlanModifiers: []planmodifier.Float64{
+					defaultForDetectionTypeFloat64(forecastDetectionType, defaultForecastRecoveryBufferPct),
+				},
 			},
 			"owner_id": schema.StringAttribute{
 				Computed:    true,
@@ -128,19 +203,19 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 		},
 		Blocks: map[string]schema.Block{
 			"threshold": schema.SingleNestedBlock{
-				Description: "Minimum impact for a detected anomaly to raise an incident. Omit to raise an incident for every anomaly.",
+				Description: "Anomaly and trend monitors only: minimum impact to raise an incident. On anomaly monitors, omit to raise an incident for every anomaly. On trend monitors, omit to alert on trend_growth_pct alone (only min_cost_impact is supported on trend monitors).",
 				Attributes: map[string]schema.Attribute{
 					"min_cost_impact": schema.Float64Attribute{
 						Optional:    true,
-						Description: "Minimum daily spend above the expected range, in dollars.",
+						Description: "Minimum dollar impact: daily spend above the expected range for anomaly monitors, or growth in spend over trend_basis for trend monitors.",
 					},
 					"percentage": schema.Float64Attribute{
 						Optional:    true,
-						Description: "Minimum daily spend above the expected range, as a percentage of its upper end.",
+						Description: "Anomaly monitors only: minimum daily spend above the expected range, as a percentage of its upper end.",
 					},
 					"operator": schema.StringAttribute{
 						Optional:    true,
-						Description: "How to combine min_cost_impact and percentage: AND or OR. Required when both are set, and not allowed otherwise.",
+						Description: "Anomaly monitors only: how to combine min_cost_impact and percentage: AND or OR. Required when both are set, and not allowed otherwise.",
 					},
 				},
 			},
@@ -193,15 +268,7 @@ func (r *MonitorResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	apiReq := client.CreateMonitorRequest{
-		Name:        plan.Name.ValueString(),
-		Description: plan.Description.ValueStringPointer(),
-		CostType:    plan.CostType.ValueString(),
-		FilterSet:   expandFilter(ctx, plan.Filter, &resp.Diagnostics),
-		GroupBy:     expandGroupBy(ctx, plan.GroupBy, &resp.Diagnostics),
-		IsEnabled:   plan.Enabled.ValueBool(),
-		Threshold:   expandThreshold(plan.Threshold),
-	}
+	apiReq := buildCreateRequest(ctx, plan, &resp.Diagnostics)
 	notifications := plan.Notifications
 	channels := expandNotifications(ctx, notifications, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {

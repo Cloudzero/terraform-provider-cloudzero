@@ -12,22 +12,30 @@ import (
 
 // Monitor represents a CloudZero cost monitor.
 type Monitor struct {
-	ID                   string                `json:"monitor_id"`
-	Name                 string                `json:"monitor_name"`
-	Description          *string               `json:"description"`
-	DetectionType        string                `json:"detection_type"`
-	CostType             string                `json:"cost_type"`
-	FilterSet            map[string][]*string  `json:"filter_set"`
-	GroupBy              []string              `json:"group_by"`
-	IsEnabled            bool                  `json:"is_enabled"`
-	Threshold            MonitorThreshold      `json:"threshold"`
-	NotificationChannels []NotificationChannel `json:"notification_channels"`
-	OwnerID              string                `json:"owner_id"`
-	CreatedAt            string                `json:"created_at"`
-	UpdatedAt            string                `json:"updated_at"`
+	ID                        string                `json:"monitor_id"`
+	Name                      string                `json:"monitor_name"`
+	Description               *string               `json:"description"`
+	DetectionType             string                `json:"detection_type"`
+	CostType                  string                `json:"cost_type"`
+	FilterSet                 map[string][]*string  `json:"filter_set"`
+	GroupBy                   []string              `json:"group_by"`
+	IsEnabled                 bool                  `json:"is_enabled"`
+	Threshold                 MonitorThreshold      `json:"threshold"`
+	ComparisonOperator        *string               `json:"comparison_operator"`
+	EvaluationBasis           *string               `json:"evaluation_basis"`
+	ThresholdTriggerValue     *float64              `json:"threshold_trigger_value"`
+	WarningLevels             []int64               `json:"warning_levels"`
+	TrendBasis                *string               `json:"trend_basis"`
+	TrendGrowthPct            *float64              `json:"trend_growth_pct"`
+	ForecastHorizon           *string               `json:"forecast_horizon"`
+	ForecastRecoveryBufferPct *float64              `json:"forecast_recovery_buffer_pct"`
+	NotificationChannels      []NotificationChannel `json:"notification_channels"`
+	OwnerID                   string                `json:"owner_id"`
+	CreatedAt                 string                `json:"created_at"`
+	UpdatedAt                 string                `json:"updated_at"`
 }
 
-// MonitorThreshold limits which detected anomalies become incidents. All fields unset means every anomaly does.
+// MonitorThreshold limits which detected anomalies or trend changes become incidents. All fields unset means every anomaly does.
 type MonitorThreshold struct {
 	MinCostImpact *float64 `json:"min_cost_impact,omitempty"`
 	Percentage    *float64 `json:"percentage,omitempty"`
@@ -44,13 +52,22 @@ type NotificationChannel struct {
 }
 
 type CreateMonitorRequest struct {
-	Name        string               `json:"monitor_name"`
-	Description *string              `json:"description,omitempty"`
-	CostType    string               `json:"cost_type,omitempty"`
-	FilterSet   map[string][]*string `json:"filter_set,omitempty"`
-	GroupBy     []string             `json:"group_by,omitempty"`
-	IsEnabled   bool                 `json:"is_enabled"`
-	Threshold   *MonitorThreshold    `json:"threshold,omitempty"`
+	Name                      string               `json:"monitor_name"`
+	Description               *string              `json:"description,omitempty"`
+	DetectionType             string               `json:"detection_type,omitempty"`
+	CostType                  string               `json:"cost_type,omitempty"`
+	FilterSet                 map[string][]*string `json:"filter_set,omitempty"`
+	GroupBy                   []string             `json:"group_by,omitempty"`
+	IsEnabled                 bool                 `json:"is_enabled"`
+	Threshold                 *MonitorThreshold    `json:"threshold,omitempty"`
+	ComparisonOperator        *string              `json:"comparison_operator,omitempty"`
+	EvaluationBasis           *string              `json:"evaluation_basis,omitempty"`
+	ThresholdTriggerValue     *float64             `json:"threshold_trigger_value,omitempty"`
+	WarningLevels             []int64              `json:"warning_levels,omitempty"`
+	TrendBasis                *string              `json:"trend_basis,omitempty"`
+	TrendGrowthPct            *float64             `json:"trend_growth_pct,omitempty"`
+	ForecastHorizon           *string              `json:"forecast_horizon,omitempty"`
+	ForecastRecoveryBufferPct *float64             `json:"forecast_recovery_buffer_pct,omitempty"`
 }
 
 // UpdateMonitorRequest is a PATCH body: nil fields are left out and keep their stored values.
@@ -58,12 +75,20 @@ type CreateMonitorRequest struct {
 type UpdateMonitorRequest struct {
 	Name *string `json:"monitor_name,omitempty"`
 	// A non-nil pointer to a nil string sends null, which clears the description.
-	Description **string              `json:"description,omitempty"`
-	CostType    *string               `json:"cost_type,omitempty"`
-	FilterSet   *map[string][]*string `json:"filter_set,omitempty"`
-	GroupBy     *[]string             `json:"group_by,omitempty"`
-	IsEnabled   *bool                 `json:"is_enabled,omitempty"`
-	Threshold   *MonitorThreshold     `json:"threshold,omitempty"`
+	Description               **string              `json:"description,omitempty"`
+	CostType                  *string               `json:"cost_type,omitempty"`
+	FilterSet                 *map[string][]*string `json:"filter_set,omitempty"`
+	GroupBy                   *[]string             `json:"group_by,omitempty"`
+	IsEnabled                 *bool                 `json:"is_enabled,omitempty"`
+	Threshold                 *MonitorThreshold     `json:"threshold,omitempty"`
+	ComparisonOperator        *string               `json:"comparison_operator,omitempty"`
+	EvaluationBasis           *string               `json:"evaluation_basis,omitempty"`
+	ThresholdTriggerValue     *float64              `json:"threshold_trigger_value,omitempty"`
+	WarningLevels             *[]int64              `json:"warning_levels,omitempty"`
+	TrendBasis                *string               `json:"trend_basis,omitempty"`
+	TrendGrowthPct            *float64              `json:"trend_growth_pct,omitempty"`
+	ForecastHorizon           *string               `json:"forecast_horizon,omitempty"`
+	ForecastRecoveryBufferPct *float64              `json:"forecast_recovery_buffer_pct,omitempty"`
 }
 
 func monitorPath(id string) string {

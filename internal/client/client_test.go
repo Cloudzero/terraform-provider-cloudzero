@@ -112,6 +112,11 @@ func TestUpdateMonitorRequest_JSON(t *testing.T) {
 	var noDescription *string
 	emptyFilter := map[string][]*string{}
 	emptyGroupBy := []string{}
+	emptyWarnings := []int64{}
+	above := "above"
+	rolling7d := "rolling_7d"
+	triggerValue := 4000.0
+	zero := 0.0
 
 	cases := []struct {
 		name string
@@ -125,6 +130,24 @@ func TestUpdateMonitorRequest_JSON(t *testing.T) {
 			"clear filter, group_by, threshold",
 			UpdateMonitorRequest{FilterSet: &emptyFilter, GroupBy: &emptyGroupBy, Threshold: &MonitorThreshold{}},
 			`{"filter_set":{},"group_by":[],"threshold":{}}`,
+		},
+		{
+			"threshold monitor fields and clear warning_levels",
+			UpdateMonitorRequest{
+				ComparisonOperator:    &above,
+				EvaluationBasis:       &rolling7d,
+				ThresholdTriggerValue: &triggerValue,
+				WarningLevels:         &emptyWarnings,
+			},
+			`{"comparison_operator":"above","evaluation_basis":"rolling_7d","threshold_trigger_value":4000,"warning_levels":[]}`,
+		},
+		{
+			"zero float pointers are not omitted",
+			UpdateMonitorRequest{
+				TrendGrowthPct:            &zero,
+				ForecastRecoveryBufferPct: &zero,
+			},
+			`{"trend_growth_pct":0,"forecast_recovery_buffer_pct":0}`,
 		},
 	}
 	for _, tc := range cases {
