@@ -4,7 +4,7 @@
 
 FEATURES:
 
-* **New Resource:** `cloudzero_monitor`: manage CloudZero anomaly monitors with filters, grouping, cost type, significance threshold, and email/Slack notifications. System monitors created by CloudZero are not supported.
+* **New Resource:** `cloudzero_monitor`: manage CloudZero anomaly, threshold, trend, and forecast monitors with filters, grouping, cost type, evaluation windows, trigger values, warning levels, and email/Slack notifications. System monitors created by CloudZero are not supported.
 
 BUG FIXES:
 

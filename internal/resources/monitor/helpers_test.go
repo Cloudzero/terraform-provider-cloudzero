@@ -58,6 +58,21 @@ func TestFlattenMonitor_EmptyDefaultsBecomeNull(t *testing.T) {
 	if !model.GroupBy.IsNull() {
 		t.Errorf("group_by = %v, want null", model.GroupBy)
 	}
+	if !model.WarningLevels.IsNull() {
+		t.Errorf("warning_levels = %v, want null", model.WarningLevels)
+	}
+	if model.DetectionType.ValueString() != "anomaly" {
+		t.Errorf("detection_type = %v, want anomaly", model.DetectionType)
+	}
+	if !model.ComparisonOperator.IsNull() || !model.EvaluationBasis.IsNull() || !model.ThresholdTriggerValue.IsNull() {
+		t.Errorf("threshold monitor fields should be null on anomaly monitor")
+	}
+	if !model.TrendBasis.IsNull() || !model.TrendGrowthPct.IsNull() {
+		t.Errorf("trend monitor fields should be null on anomaly monitor")
+	}
+	if !model.ForecastHorizon.IsNull() || !model.ForecastRecoveryBufferPct.IsNull() {
+		t.Errorf("forecast monitor fields should be null on anomaly monitor")
+	}
 	if model.Threshold != nil {
 		t.Errorf("threshold = %+v, want nil", model.Threshold)
 	}
@@ -70,7 +85,8 @@ func TestFlattenMonitor_KeepsConfiguredEmptyCollections(t *testing.T) {
 	ctx := context.Background()
 	emptyFilter, _ := types.MapValueFrom(ctx, filterElementType, map[string][]string{})
 	emptyGroupBy, _ := types.ListValueFrom(ctx, types.StringType, []string{})
-	model := MonitorResourceModel{Filter: emptyFilter, GroupBy: emptyGroupBy}
+	emptyWarnings, _ := types.ListValueFrom(ctx, types.Int64Type, []int64{})
+	model := MonitorResourceModel{Filter: emptyFilter, GroupBy: emptyGroupBy, WarningLevels: emptyWarnings}
 
 	var diags diag.Diagnostics
 	flattenMonitor(ctx, decodeMonitor(t, minimalMonitorJSON), &model, &diags)
@@ -84,6 +100,116 @@ func TestFlattenMonitor_KeepsConfiguredEmptyCollections(t *testing.T) {
 	if !model.GroupBy.Equal(emptyGroupBy) {
 		t.Errorf("group_by = %v, want empty list", model.GroupBy)
 	}
+	if !model.WarningLevels.Equal(emptyWarnings) {
+		t.Errorf("warning_levels = %v, want empty list", model.WarningLevels)
+	}
+}
+
+func TestFlattenMonitor_ThresholdTrendForecastFields(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("threshold monitor", func(t *testing.T) {
+		raw := `{
+			"monitor_id": "m-thresh",
+			"monitor_name": "threshold",
+			"description": null,
+			"detection_type": "threshold",
+			"cost_type": "REAL_COST",
+			"filter_set": {},
+			"group_by": [],
+			"is_enabled": true,
+			"comparison_operator": "above",
+			"evaluation_basis": "rolling_7d",
+			"threshold_trigger_value": 4000,
+			"warning_levels": [50, 80],
+			"notification_channels": [],
+			"owner_id": "Set via API",
+			"created_at": "2026-10-30T00:00:00Z",
+			"updated_at": "2026-10-30T00:00:00Z"
+		}`
+		var model MonitorResourceModel
+		var diags diag.Diagnostics
+		flattenMonitor(ctx, decodeMonitor(t, raw), &model, &diags)
+		if diags.HasError() {
+			t.Fatal(diags)
+		}
+		if model.DetectionType.ValueString() != "threshold" ||
+			model.ComparisonOperator.ValueString() != "above" ||
+			model.EvaluationBasis.ValueString() != "rolling_7d" ||
+			model.ThresholdTriggerValue.ValueFloat64() != 4000 ||
+			len(model.WarningLevels.Elements()) != 2 {
+			t.Errorf("unexpected threshold model: %+v", model)
+		}
+		if model.Threshold != nil {
+			t.Errorf("threshold block = %+v, want nil", model.Threshold)
+		}
+	})
+
+	t.Run("trend monitor", func(t *testing.T) {
+		raw := `{
+			"monitor_id": "m-trend",
+			"monitor_name": "trend",
+			"description": null,
+			"detection_type": "trend",
+			"cost_type": "REAL_COST",
+			"filter_set": {},
+			"group_by": [],
+			"is_enabled": true,
+			"trend_basis": "month_over_month",
+			"trend_growth_pct": 20,
+			"threshold": {"min_cost_impact": 1000},
+			"notification_channels": [],
+			"owner_id": "Set via API",
+			"created_at": "2026-10-30T00:00:00Z",
+			"updated_at": "2026-10-30T00:00:00Z"
+		}`
+		var model MonitorResourceModel
+		var diags diag.Diagnostics
+		flattenMonitor(ctx, decodeMonitor(t, raw), &model, &diags)
+		if diags.HasError() {
+			t.Fatal(diags)
+		}
+		if model.DetectionType.ValueString() != "trend" ||
+			model.TrendBasis.ValueString() != "month_over_month" ||
+			model.TrendGrowthPct.ValueFloat64() != 20 ||
+			model.Threshold == nil || model.Threshold.MinCostImpact.ValueFloat64() != 1000 {
+			t.Errorf("unexpected trend model: %+v", model)
+		}
+	})
+
+	t.Run("forecast monitor", func(t *testing.T) {
+		raw := `{
+			"monitor_id": "m-forecast",
+			"monitor_name": "forecast",
+			"description": null,
+			"detection_type": "forecast",
+			"cost_type": "REAL_COST",
+			"filter_set": {},
+			"group_by": [],
+			"is_enabled": true,
+			"comparison_operator": "above",
+			"threshold_trigger_value": 100000,
+			"forecast_horizon": "month_to_date",
+			"forecast_recovery_buffer_pct": 5,
+			"notification_channels": [],
+			"owner_id": "Set via API",
+			"created_at": "2026-10-30T00:00:00Z",
+			"updated_at": "2026-10-30T00:00:00Z"
+		}`
+		var model MonitorResourceModel
+		var diags diag.Diagnostics
+		flattenMonitor(ctx, decodeMonitor(t, raw), &model, &diags)
+		if diags.HasError() {
+			t.Fatal(diags)
+		}
+		if model.DetectionType.ValueString() != "forecast" ||
+			model.ComparisonOperator.ValueString() != "above" ||
+			model.ThresholdTriggerValue.ValueFloat64() != 100000 ||
+			model.ForecastHorizon.ValueString() != "month_to_date" ||
+			model.ForecastRecoveryBufferPct.ValueFloat64() != 5 {
+			t.Errorf("unexpected forecast model: %+v", model)
+		}
+	})
 }
 
 func TestFlattenMonitor_PopulatedFields(t *testing.T) {
@@ -169,6 +295,33 @@ func TestBuildUpdateRequest_SendsOnlyChangedFields(t *testing.T) {
 		assertJSON(t, req, changed, `{"description":null,"filter_set":{},"group_by":[],"threshold":{}}`)
 	})
 
+	t.Run("threshold monitor fields update and clear warning_levels", func(t *testing.T) {
+		threshState := state
+		threshState.WarningLevels, _ = types.ListValueFrom(ctx, types.Int64Type, []int64{50, 80})
+		threshState.ComparisonOperator = types.StringValue("above")
+		threshState.EvaluationBasis = types.StringValue("rolling_7d")
+		threshState.ThresholdTriggerValue = types.Float64Value(4000)
+
+		plan := threshState
+		plan.EvaluationBasis = types.StringValue("rolling_14d")
+		plan.ThresholdTriggerValue = types.Float64Value(5000)
+		plan.WarningLevels = types.ListNull(types.Int64Type)
+
+		req, changed := buildUpdateRequest(ctx, plan, threshState, &diags)
+		assertJSON(t, req, changed, `{"evaluation_basis":"rolling_14d","threshold_trigger_value":5000,"warning_levels":[]}`)
+	})
+
+	t.Run("existing anomaly monitor upgraded from prior state without detection_type has no diff", func(t *testing.T) {
+		priorState := state
+		priorState.DetectionType = types.StringNull()
+		plan := state
+		plan.DetectionType = types.StringValue("anomaly")
+		_, changed := buildUpdateRequest(ctx, plan, priorState, &diags)
+		if changed {
+			t.Error("changed = true for prior anomaly state without detection_type, want false")
+		}
+	})
+
 	if diags.HasError() {
 		t.Fatal(diags)
 	}
@@ -189,20 +342,24 @@ func assertJSON(t *testing.T, req client.UpdateMonitorRequest, changed bool, wan
 }
 
 func TestCheckManageable(t *testing.T) {
-	m := decodeMonitor(t, minimalMonitorJSON)
-	if d := checkManageable(m); d.HasError() {
-		t.Errorf("user anomaly monitor rejected: %v", d)
+	for _, dt := range []string{"anomaly", "threshold", "trend", "forecast"} {
+		m := decodeMonitor(t, minimalMonitorJSON)
+		m.DetectionType = dt
+		if d := checkManageable(m); d.HasError() {
+			t.Errorf("user %s monitor rejected: %v", dt, d)
+		}
 	}
 
+	m := decodeMonitor(t, minimalMonitorJSON)
 	m.OwnerID = "system"
 	if d := checkManageable(m); !d.HasError() {
 		t.Error("system monitor accepted")
 	}
 
 	m = decodeMonitor(t, minimalMonitorJSON)
-	m.DetectionType = "trend"
+	m.DetectionType = "unknown_future_type"
 	if d := checkManageable(m); !d.HasError() {
-		t.Error("trend monitor accepted")
+		t.Error("unknown monitor type accepted")
 	}
 }
 
@@ -210,14 +367,41 @@ func TestValidateMonitor(t *testing.T) {
 	ctx := context.Background()
 	valid := func() MonitorResourceModel {
 		return MonitorResourceModel{
-			Name:        types.StringValue("ok"),
-			Description: types.StringNull(),
-			CostType:    types.StringValue("REAL_COST"),
-			GroupBy:     types.ListNull(types.StringType),
+			Name:                      types.StringValue("ok"),
+			Description:               types.StringNull(),
+			DetectionType:             types.StringNull(),
+			CostType:                  types.StringValue("REAL_COST"),
+			GroupBy:                   types.ListNull(types.StringType),
+			ComparisonOperator:        types.StringNull(),
+			EvaluationBasis:           types.StringNull(),
+			ThresholdTriggerValue:     types.Float64Null(),
+			WarningLevels:             types.ListNull(types.Int64Type),
+			TrendBasis:                types.StringNull(),
+			TrendGrowthPct:            types.Float64Null(),
+			ForecastHorizon:           types.StringNull(),
+			ForecastRecoveryBufferPct: types.Float64Null(),
 		}
+	}
+	validThreshold := func(m *MonitorResourceModel) {
+		m.DetectionType = types.StringValue("threshold")
+		m.ComparisonOperator = types.StringValue("above")
+		m.EvaluationBasis = types.StringValue("rolling_7d")
+		m.ThresholdTriggerValue = types.Float64Value(4000)
+	}
+	validTrend := func(m *MonitorResourceModel) {
+		m.DetectionType = types.StringValue("trend")
+		m.TrendGrowthPct = types.Float64Value(20)
+	}
+	validForecast := func(m *MonitorResourceModel) {
+		m.DetectionType = types.StringValue("forecast")
+		m.ThresholdTriggerValue = types.Float64Value(100000)
 	}
 	emails := func(addrs ...string) types.Set {
 		v, _ := types.SetValueFrom(ctx, types.StringType, addrs)
+		return v
+	}
+	warnings := func(levels ...int64) types.List {
+		v, _ := types.ListValueFrom(ctx, types.Int64Type, levels)
 		return v
 	}
 	threshold := func(minImpact, pct *float64, op *string) *MonitorThresholdModel {
@@ -234,6 +418,7 @@ func TestValidateMonitor(t *testing.T) {
 		wantErr string
 	}{
 		{"valid", func(*MonitorResourceModel) {}, ""},
+		{"bad detection_type", func(m *MonitorResourceModel) { m.DetectionType = types.StringValue("nope") }, "Invalid detection_type"},
 		{"bad cost type", func(m *MonitorResourceModel) { m.CostType = types.StringValue("NOPE") }, "Invalid cost type"},
 		{"two group_by", func(m *MonitorResourceModel) {
 			m.GroupBy, _ = types.ListValueFrom(ctx, types.StringType, []string{"a", "b"})
@@ -255,6 +440,86 @@ func TestValidateMonitor(t *testing.T) {
 		{"min_cost_impact at API maximum", func(m *MonitorResourceModel) { m.Threshold = threshold(floatPtr(1e12), nil, nil) }, ""},
 		{"min_cost_impact above API maximum", func(m *MonitorResourceModel) { m.Threshold = threshold(floatPtr(1e12+1), nil, nil) }, "Invalid min_cost_impact"},
 		{"negative min_cost_impact", func(m *MonitorResourceModel) { m.Threshold = threshold(floatPtr(-1), nil, nil) }, "Invalid min_cost_impact"},
+		{"anomaly rejects evaluation_basis", func(m *MonitorResourceModel) {
+			m.EvaluationBasis = types.StringValue("rolling_7d")
+		}, "Unexpected evaluation_basis"},
+		{"valid threshold monitor", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.WarningLevels = warnings(50, 80)
+		}, ""},
+		{"threshold monitor missing evaluation_basis", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.EvaluationBasis = types.StringNull()
+		}, "Missing evaluation_basis"},
+		{"threshold monitor invalid evaluation_basis", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.EvaluationBasis = types.StringValue("daily")
+		}, "Invalid evaluation_basis"},
+		{"threshold monitor missing comparison_operator", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.ComparisonOperator = types.StringNull()
+		}, "Missing comparison_operator"},
+		{"threshold monitor missing trigger value", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.ThresholdTriggerValue = types.Float64Null()
+		}, "Missing threshold_trigger_value"},
+		{"threshold monitor warning_levels with below", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.ComparisonOperator = types.StringValue("below")
+			m.WarningLevels = warnings(50)
+		}, "Invalid warning_levels"},
+		{"threshold monitor duplicate warning_levels", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.WarningLevels = warnings(50, 50)
+		}, "Duplicate warning_levels"},
+		{"threshold monitor unsorted warning_levels", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.WarningLevels = warnings(80, 50)
+		}, "Unsorted warning_levels"},
+		{"threshold monitor warning_levels out of bounds", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.WarningLevels = warnings(100)
+		}, "Invalid warning_levels value"},
+		{"threshold monitor too many warning_levels", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.WarningLevels = warnings(10, 20, 30, 40, 50, 60)
+		}, "Too many warning_levels"},
+		{"threshold monitor rejects threshold block", func(m *MonitorResourceModel) {
+			validThreshold(m)
+			m.Threshold = threshold(floatPtr(100), nil, nil)
+		}, "Unexpected threshold block"},
+		{"valid trend monitor", func(m *MonitorResourceModel) {
+			validTrend(m)
+			m.TrendBasis = types.StringValue("month_over_month")
+			m.Threshold = threshold(floatPtr(500), nil, nil)
+		}, ""},
+		{"trend monitor zero growth with min_cost_impact", func(m *MonitorResourceModel) {
+			validTrend(m)
+			m.TrendGrowthPct = types.Float64Value(0)
+			m.Threshold = threshold(floatPtr(100), nil, nil)
+		}, ""},
+		{"trend monitor zero growth without min_cost_impact", func(m *MonitorResourceModel) {
+			validTrend(m)
+			m.TrendGrowthPct = types.Float64Value(0)
+		}, "Missing min_cost_impact"},
+		{"trend monitor rejects percentage in threshold", func(m *MonitorResourceModel) {
+			validTrend(m)
+			m.Threshold = threshold(nil, floatPtr(10), nil)
+		}, "Unexpected percentage"},
+		{"valid forecast monitor", func(m *MonitorResourceModel) {
+			validForecast(m)
+			m.ComparisonOperator = types.StringValue("above")
+			m.ForecastHorizon = types.StringValue("month_to_date")
+			m.ForecastRecoveryBufferPct = types.Float64Value(10)
+		}, ""},
+		{"forecast monitor rejects below operator", func(m *MonitorResourceModel) {
+			validForecast(m)
+			m.ComparisonOperator = types.StringValue("below")
+		}, "Invalid comparison_operator"},
+		{"forecast monitor rejects group_by", func(m *MonitorResourceModel) {
+			validForecast(m)
+			m.GroupBy, _ = types.ListValueFrom(ctx, types.StringType, []string{"services"})
+		}, "Invalid group_by"},
 		{"empty notifications", func(m *MonitorResourceModel) {
 			m.Notifications = &MonitorNotificationsModel{Email: types.SetNull(types.StringType), SlackChannelID: types.StringNull()}
 		}, "Empty notifications"},

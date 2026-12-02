@@ -88,6 +88,45 @@ func TestAccMonitorResource_basic(t *testing.T) {
 					resource.TestCheckNoResourceAttr(testResource, "notifications.%"),
 				),
 			},
+			{
+				Config:           testAccMonitorThresholdConfig(rName),
+				ConfigPlanChecks: noChanges,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(testResource, "detection_type", "threshold"),
+					resource.TestCheckResourceAttr(testResource, "comparison_operator", "above"),
+					resource.TestCheckResourceAttr(testResource, "evaluation_basis", "rolling_7d"),
+					resource.TestCheckResourceAttr(testResource, "threshold_trigger_value", "50000"),
+					resource.TestCheckResourceAttr(testResource, "warning_levels.#", "2"),
+					resource.TestCheckResourceAttr(testResource, "warning_levels.0", "50"),
+					resource.TestCheckResourceAttr(testResource, "warning_levels.1", "80"),
+				),
+			},
+			{
+				ResourceName:      testResource,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config:           testAccMonitorTrendConfig(rName),
+				ConfigPlanChecks: noChanges,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(testResource, "detection_type", "trend"),
+					resource.TestCheckResourceAttr(testResource, "trend_basis", "month_over_month"),
+					resource.TestCheckResourceAttr(testResource, "trend_growth_pct", "20"),
+					resource.TestCheckResourceAttr(testResource, "threshold.min_cost_impact", "1000"),
+				),
+			},
+			{
+				Config:           testAccMonitorForecastConfig(rName),
+				ConfigPlanChecks: noChanges,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(testResource, "detection_type", "forecast"),
+					resource.TestCheckResourceAttr(testResource, "comparison_operator", "above"),
+					resource.TestCheckResourceAttr(testResource, "forecast_horizon", "month_to_date"),
+					resource.TestCheckResourceAttr(testResource, "forecast_recovery_buffer_pct", "5"),
+					resource.TestCheckResourceAttr(testResource, "threshold_trigger_value", "100000"),
+				),
+			},
 		},
 	})
 }
@@ -118,6 +157,17 @@ resource "cloudzero_monitor" "test" {
 }
 `,
 				ExpectError: regexp.MustCompile(`Missing operator`),
+			},
+			{
+				Config: `
+resource "cloudzero_monitor" "test" {
+  name                    = "invalid"
+  detection_type          = "threshold"
+  comparison_operator     = "above"
+  threshold_trigger_value = 50000
+}
+`,
+				ExpectError: regexp.MustCompile(`Missing evaluation_basis`),
 			},
 		},
 	})
@@ -165,6 +215,47 @@ resource "cloudzero_monitor" "test" {
   notifications {
     email = ["tf-acc@example.com"]
   }
+}
+`, name)
+}
+
+func testAccMonitorThresholdConfig(name string) string {
+	return fmt.Sprintf(`
+resource "cloudzero_monitor" "test" {
+  name                    = %q
+  detection_type          = "threshold"
+  cost_type               = "ON_DEMAND_COST"
+  comparison_operator     = "above"
+  evaluation_basis        = "rolling_7d"
+  threshold_trigger_value = 50000
+  warning_levels          = [50, 80]
+}
+`, name)
+}
+
+func testAccMonitorTrendConfig(name string) string {
+	return fmt.Sprintf(`
+resource "cloudzero_monitor" "test" {
+  name             = %q
+  detection_type   = "trend"
+  cost_type        = "ON_DEMAND_COST"
+  trend_basis      = "month_over_month"
+  trend_growth_pct = 20
+
+  threshold {
+    min_cost_impact = 1000
+  }
+}
+`, name)
+}
+
+func testAccMonitorForecastConfig(name string) string {
+	return fmt.Sprintf(`
+resource "cloudzero_monitor" "test" {
+  name                    = %q
+  detection_type          = "forecast"
+  cost_type               = "ON_DEMAND_COST"
+  threshold_trigger_value = 100000
 }
 `, name)
 }
