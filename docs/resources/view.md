@@ -15,10 +15,29 @@ Manages a CloudZero View.
 ```terraform
 resource "cloudzero_view" "engineering" {
   name                = "Engineering"
+  description         = "Spend for the engineering accounts"
   principal_dimension = "CZ:Account"
+  secondary_dimension = "CZ:Service"
 
   filter = {
-    "CZ:Account" = ["123456789012", "987654321098"]
+    "CZ:Account"  = ["123456789012", "987654321098"]
+    "!CZ:Service" = ["AWSSupportBusiness"]
+  }
+
+  cost_types        = ["real_cost", "billed_cost"]
+  primary_cost_type = "real_cost"
+  granularity       = "daily"
+  chart_type        = "bar"
+  series_count      = 10
+
+  time_range {
+    unit  = "days"
+    value = 30
+  }
+
+  notifications = {
+    weekly  = true
+    monthly = false
   }
 
   connections {
@@ -26,12 +45,10 @@ resource "cloudzero_view" "engineering" {
       addresses              = ["team@example.com"]
       include_all_organizers = false
     }
-  }
 
-  anomalies {
-    enabled        = true
-    threshold_type = "Percent"
-    threshold_value = 20
+    slack {
+      id = "C0123456789"
+    }
   }
 }
 ```
@@ -41,30 +58,30 @@ resource "cloudzero_view" "engineering" {
 
 ### Required
 
-- `filter` (Map of List of String) Filter mapping of dimension name to allowed values.
+- `filter` (Map of List of String) Filter mapping of dimension ID to values. Prefix the key to change the match: `!` excludes the values, `&` matches values that contain the text, and `!&` excludes values that contain it.
 - `name` (String) View name.
-- `principal_dimension` (String) Primary group-by dimension for the view.
+- `principal_dimension` (String) Primary group-by dimension for the view, as a dimension ID such as `CZ:Account`.
 
 ### Optional
 
-- `anomalies` (Block, Optional) Anomaly detection configuration. (see [below for nested schema](#nestedblock--anomalies))
+- `additional_group_by_dimensions` (List of String) Group-by dimensions after the second, in drill-down order. At most 8. Requires `secondary_dimension`.
+- `chart_type` (String) Chart the view opens with. One of: `bar`, `line`, `area`, `treemap`.
 - `connections` (Block, Optional) Notification recipients for this view. (see [below for nested schema](#nestedblock--connections))
+- `cost_types` (List of String) Cost types available in the view. Omit to allow every cost type. One or more of: `billed_cost`, `discounted_cost`, `amortized_cost`, `discounted_amortized_cost`, `real_cost`, `on_demand_cost`, `invoiced_amortized_cost`, `usage_amount`, `custom_cost`.
+- `description` (String) Free-form description, 1 to 1024 characters.
+- `dimensions` (List of String) Dimension IDs available in the view. Omit to allow every dimension. Cannot be combined with `excluded_dimensions`.
+- `excluded_dimensions` (List of String) Dimension IDs hidden in the view. Cannot be combined with `dimensions`.
+- `granularity` (String) Granularity the view opens with. One of: `hourly`, `daily`, `weekly`, `30days`, `monthly`.
+- `notifications` (Attributes) Spend trend notifications sent to the view's connections. CloudZero turns both on when a view is created unless set here. A setting left out keeps its current value, including one changed in the CloudZero app. (see [below for nested schema](#nestedatt--notifications))
+- `primary_cost_type` (String) Cost type the view opens with. One of: `billed_cost`, `discounted_cost`, `amortized_cost`, `discounted_amortized_cost`, `real_cost`, `on_demand_cost`, `invoiced_amortized_cost`, `usage_amount`, `custom_cost`.
+- `secondary_dimension` (String) Second group-by dimension, as a dimension ID.
+- `series_count` (Number) Number of series shown in the chart. At least 1.
+- `time_range` (Block, Optional) Time range the view opens with. Set exactly one form: `unit` and `value` for a rolling range, `start` (and optionally `end`) for fixed dates, or `anchor` for a calendar range. (see [below for nested schema](#nestedblock--time_range))
 
 ### Read-Only
 
 - `id` (String) View identifier.
 - `last_updated` (String) UTC epoch timestamp of last update.
-
-<a id="nestedblock--anomalies"></a>
-### Nested Schema for `anomalies`
-
-Optional:
-
-- `enabled` (Boolean) Whether anomaly detection is enabled.
-- `min_cost_impact` (Number) Minimum dollar threshold for anomaly detection.
-- `threshold_type` (String) Threshold type: Automatic or Percent.
-- `threshold_value` (Number) Threshold value. Ignored when threshold_type is Automatic.
-
 
 <a id="nestedblock--connections"></a>
 ### Nested Schema for `connections`
@@ -89,7 +106,32 @@ Optional:
 Required:
 
 - `id` (String) Slack channel ID.
-- `name` (String) Slack channel name.
+
+Optional:
+
+- `name` (String) Slack channel name. CloudZero looks up the first channel's name from its ID, so leave it unset there; a value that differs from the real name reports an error after the view is saved. Set the name for any further channel.
+
+
+
+<a id="nestedatt--notifications"></a>
+### Nested Schema for `notifications`
+
+Optional:
+
+- `monthly` (Boolean) Whether the monthly spend trend notification is sent.
+- `weekly` (Boolean) Whether the weekly spend trend notification is sent.
+
+
+<a id="nestedblock--time_range"></a>
+### Nested Schema for `time_range`
+
+Optional:
+
+- `anchor` (String) Calendar range. One of: `month_to_date`, `year_to_date`, `last_month`.
+- `end` (String) End of a fixed range, as an ISO 8601 datetime. Omit for a range that runs to the present.
+- `start` (String) Start of a fixed range, as an ISO 8601 datetime.
+- `unit` (String) Unit of a rolling range. One of: `hours`, `days`, `weeks`, `months`, `years`.
+- `value` (Number) Number of units in a rolling range. At least 1.
 
 ## Import
 

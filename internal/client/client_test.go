@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -137,5 +138,48 @@ func TestUpdateMonitorRequest_JSON(t *testing.T) {
 				t.Errorf("got %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// Create and update return the view bare; get wraps it in "view".
+func TestViewResponses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v2/views/empty":
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"view": {"id": "v1", "name": "wrapped"}}`))
+		default:
+			_, _ = w.Write([]byte(`{"id": "v1", "name": "bare"}`))
+		}
+	}))
+	defer srv.Close()
+	c := testClient(srv.URL)
+	ctx := context.Background()
+
+	if v, err := c.GetView(ctx, "v1"); err != nil || v.Name != "wrapped" {
+		t.Errorf("GetView: %+v, %v", v, err)
+	}
+	if v, err := c.CreateView(ctx, CreateViewRequest{}); err != nil || v.Name != "bare" {
+		t.Errorf("CreateView: %+v, %v", v, err)
+	}
+	if v, err := c.UpdateView(ctx, "v1", UpdateViewRequest{}); err != nil || v.Name != "bare" {
+		t.Errorf("UpdateView: %+v, %v", v, err)
+	}
+	if _, err := c.GetView(ctx, "empty"); err == nil {
+		t.Error("GetView: want an error for a response without a view")
+	}
+}
+
+func TestDo_ReadsLargeResponses(t *testing.T) {
+	names := strings.Repeat("a", 200*1024)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"views": [{"id": "v1", "name": %q}], "pagination": {"cursor": {}}}`, names)
+	}))
+	defer srv.Close()
+
+	views, err := testClient(srv.URL).ListViews(context.Background())
+	if err != nil || len(views) != 1 || len(views[0].Name) != len(names) {
+		t.Fatalf("want one view with the full name, got %d views, err %v", len(views), err)
 	}
 }

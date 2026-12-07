@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.2 (Unreleased)
+
+BREAKING CHANGES:
+
+* resource/cloudzero_view: remove the `anomalies` block. Anomaly detection is configured with monitors, so use `cloudzero_monitor` instead. Delete the block from existing configurations; the view itself is not changed or replaced.
+* resource/cloudzero_view: the settings listed under enhancements are now managed. One that is set on a view in the CloudZero app but absent from its configuration is cleared on the next `terraform apply`. After upgrading, run `terraform plan`, and add any setting it shows as removed to the configuration if you want to keep it.
+
+ENHANCEMENTS:
+
+* resource/cloudzero_view: add `description`, `secondary_dimension`, `additional_group_by_dimensions`, `dimensions`, `excluded_dimensions`, `cost_types`, `primary_cost_type`, `granularity`, `time_range`, `chart_type`, `series_count`, and `notifications`. A change made to one of them in the CloudZero app now shows up in `terraform plan`, and `terraform apply` restores the configured value. A `notifications` flag left out of the configuration keeps whatever value the view has.
+* resource/cloudzero_view: `connections.slack.name` is now optional. CloudZero looks up the first channel's name from its ID.
+* data-source/cloudzero_views: return each view's full configuration, including filters, connections, and the settings above.
+
+BUG FIXES:
+
+* resource/cloudzero_view: fix "Provider produced inconsistent result after apply" when the `connections` block is omitted.
+* provider: read API responses larger than 64 KB. `data.cloudzero_views` failed with "unexpected end of JSON input" in organizations with many views.
+* resource/cloudzero_view: fail with an error when a response does not contain a view, where an empty view was previously stored.
+* resource/cloudzero_view: fix "Provider produced inconsistent result after apply" when `connections.email.addresses` is set to an empty list.
+* resource/cloudzero_view: changing `filter` to `{}` now clears the view's filters. The empty filter was previously left out of the update.
+
 ## 0.1.1 (Unreleased)
 
 FEATURES:

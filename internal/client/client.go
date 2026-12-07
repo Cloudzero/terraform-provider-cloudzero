@@ -103,6 +103,10 @@ func sanitizeErrBody(b []byte) string {
 	}, string(b))
 }
 
+// A page of views with long filters runs to hundreds of kilobytes. The cap only guards against an
+// unbounded body, so it sits well above any real response.
+const maxResponseBytes = 32 << 20
+
 func (c *Client) do(ctx context.Context, method, path string, body interface{}, result interface{}) error {
 	var bodyBytes []byte
 	if body != nil {
@@ -155,10 +159,13 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 			continue
 		}
 
-		respBody, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 		_ = resp.Body.Close()
 		if err != nil {
 			return fmt.Errorf("reading response: %w", err)
+		}
+		if len(respBody) > maxResponseBytes {
+			return fmt.Errorf("HTTP %d: response is larger than %d bytes", resp.StatusCode, maxResponseBytes)
 		}
 
 		switch {
