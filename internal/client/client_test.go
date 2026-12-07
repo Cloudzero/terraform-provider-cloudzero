@@ -112,6 +112,10 @@ func TestUpdateMonitorRequest_JSON(t *testing.T) {
 	var noDescription *string
 	emptyFilter := map[string][]*string{}
 	emptyGroupBy := []string{}
+	amount := 10000.0
+	noWarningLevels := []int64{}
+	var noEndDate *string
+	var noRepeats *bool
 
 	cases := []struct {
 		name string
@@ -125,6 +129,16 @@ func TestUpdateMonitorRequest_JSON(t *testing.T) {
 			"clear filter, group_by, threshold",
 			UpdateMonitorRequest{FilterSet: &emptyFilter, GroupBy: &emptyGroupBy, Threshold: &MonitorThreshold{}},
 			`{"filter_set":{},"group_by":[],"threshold":{}}`,
+		},
+		{
+			"threshold amount, clear warning levels",
+			UpdateMonitorRequest{ThresholdTriggerValue: &amount, WarningLevels: &noWarningLevels},
+			`{"threshold_trigger_value":10000,"warning_levels":[]}`,
+		},
+		{
+			"clear period end and repeat",
+			UpdateMonitorRequest{PeriodEndDate: &noEndDate, PeriodRepeats: &noRepeats},
+			`{"period_end_date":null,"period_repeats":null}`,
 		},
 	}
 	for _, tc := range cases {

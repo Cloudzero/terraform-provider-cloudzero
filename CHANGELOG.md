@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.1 (Unreleased)
+## 0.1.2 (Unreleased)
+
+ENHANCEMENTS:
+
+* resource/cloudzero_monitor: add `detection_type` to manage threshold, trend, and forecast monitors as well as anomaly monitors, which stay the default. A threshold monitor alerts when total spend over `evaluation_basis` (`rolling_7d`, `rolling_14d`, `rolling_30d`, `month_to_date`, `year_to_date`, or a `custom_period` set with `period_start_date`, `period_end_date`, and `period_repeats`) goes above or below `threshold_trigger_value`, with optional `warning_levels` before an `above` amount is reached. A trend monitor alerts on growth over `trend_basis` (`trend_growth_pct`), and a forecast monitor when month-end spend is projected above `threshold_trigger_value`. Monitors of these types can now be imported. Existing anomaly monitor configurations need no changes.
+
+## 0.1.1
 
 FEATURES:
 

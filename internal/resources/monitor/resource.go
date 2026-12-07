@@ -24,6 +24,7 @@ var (
 	_ resource.Resource                   = &MonitorResource{}
 	_ resource.ResourceWithConfigure      = &MonitorResource{}
 	_ resource.ResourceWithImportState    = &MonitorResource{}
+	_ resource.ResourceWithModifyPlan     = &MonitorResource{}
 	_ resource.ResourceWithValidateConfig = &MonitorResource{}
 )
 
@@ -35,15 +36,28 @@ type MonitorResourceModel struct {
 	ID            types.String               `tfsdk:"id"`
 	Name          types.String               `tfsdk:"name"`
 	Description   types.String               `tfsdk:"description"`
+	DetectionType types.String               `tfsdk:"detection_type"`
 	Filter        types.Map                  `tfsdk:"filter"`
 	GroupBy       types.List                 `tfsdk:"group_by"`
 	CostType      types.String               `tfsdk:"cost_type"`
 	Enabled       types.Bool                 `tfsdk:"enabled"`
 	Threshold     *MonitorThresholdModel     `tfsdk:"threshold"`
 	Notifications *MonitorNotificationsModel `tfsdk:"notifications"`
-	OwnerID       types.String               `tfsdk:"owner_id"`
-	CreatedAt     types.String               `tfsdk:"created_at"`
-	UpdatedAt     types.String               `tfsdk:"updated_at"`
+
+	ComparisonOperator        types.String  `tfsdk:"comparison_operator"`
+	EvaluationBasis           types.String  `tfsdk:"evaluation_basis"`
+	ThresholdTriggerValue     types.Float64 `tfsdk:"threshold_trigger_value"`
+	WarningLevels             types.Set     `tfsdk:"warning_levels"`
+	PeriodStartDate           types.String  `tfsdk:"period_start_date"`
+	PeriodEndDate             types.String  `tfsdk:"period_end_date"`
+	PeriodRepeats             types.Bool    `tfsdk:"period_repeats"`
+	TrendBasis                types.String  `tfsdk:"trend_basis"`
+	TrendGrowthPct            types.Float64 `tfsdk:"trend_growth_pct"`
+	ForecastRecoveryBufferPct types.Float64 `tfsdk:"forecast_recovery_buffer_pct"`
+
+	OwnerID   types.String `tfsdk:"owner_id"`
+	CreatedAt types.String `tfsdk:"created_at"`
+	UpdatedAt types.String `tfsdk:"updated_at"`
 }
 
 type MonitorThresholdModel struct {
@@ -67,8 +81,12 @@ func (r *MonitorResource) Metadata(_ context.Context, req resource.MetadataReque
 
 func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages a CloudZero anomaly monitor. Monitors created by CloudZero (system monitors) cannot be managed with Terraform.\n\n" +
-			"CloudZero rejects a monitor whose filter matches no cost data, and a monitor whose detection settings (filter, grouping, cost type, and threshold) match an existing monitor. To manage an existing monitor, import it.",
+		Description: "Manages a CloudZero monitor. detection_type chooses how the monitor raises incidents, and each type takes its own settings: " +
+			"anomaly (spend unusual for its own history), threshold (total spend over a window crosses a dollar amount), " +
+			"trend (spend grows by more than a percentage), or forecast (month-end spend is projected above a dollar amount). " +
+			"Monitors created by CloudZero (system monitors) cannot be managed with Terraform.\n\n" +
+			"CloudZero rejects a monitor whose filter matches no cost data, a monitor whose detection settings (detection type and its settings, filter, grouping, cost type, and threshold) match an existing monitor, " +
+			"and a detection type that is not available to your organization. To manage an existing monitor, import it.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,
@@ -85,6 +103,69 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Optional:    true,
 				Description: "Monitor description, up to 1000 characters.",
 			},
+			"detection_type": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(detectionAnomaly),
+				Description: "How the monitor raises incidents: " + strings.Join(detectionTypes, ", ") + ". Defaults to anomaly. Changing it replaces the monitor.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplaceIf(detectionTypeRequiresReplace,
+						"Changing the detection type replaces the monitor.",
+						"Changing the detection type replaces the monitor.",
+					),
+				},
+			},
+			"comparison_operator": schema.StringAttribute{
+				Optional:    true,
+				Description: "Threshold monitors only, and required there: raise an incident when spend goes above or below threshold_trigger_value.",
+			},
+			"evaluation_basis": schema.StringAttribute{
+				Optional: true,
+				Description: "Threshold monitors only, and required there. The window whose total spend is compared to threshold_trigger_value: " + strings.Join(evaluationBases, ", ") + ". " +
+					basisCustomPeriod + " compares spend over the dates in period_start_date and period_end_date.",
+			},
+			"period_start_date": schema.StringAttribute{
+				Optional:    true,
+				Description: "Threshold monitors with evaluation_basis \"" + basisCustomPeriod + "\" only, and required there. First day of the period, as YYYY-MM-DD. It may be in the past.",
+			},
+			"period_end_date": schema.StringAttribute{
+				Optional: true,
+				Description: "Threshold monitors with evaluation_basis \"" + basisCustomPeriod + "\" only. Last day of the period, as YYYY-MM-DD, on or after period_start_date. Omit for a period with no end. " +
+					"Required when comparison_operator is \"below\" or period_repeats is true. CloudZero rejects a period that has already ended unless it repeats.",
+			},
+			"period_repeats": schema.BoolAttribute{
+				Optional:    true,
+				Description: "Threshold monitors with evaluation_basis \"" + basisCustomPeriod + "\" only. When true, the period starts again the day after it ends, for the same length: in calendar months when the period is a whole number of months, otherwise in days. Requires period_end_date.",
+			},
+			"threshold_trigger_value": schema.Float64Attribute{
+				Optional:    true,
+				Description: "Threshold and forecast monitors only, and required there. The dollar amount spend is compared to.",
+			},
+			"warning_levels": schema.SetAttribute{
+				Optional:    true,
+				Description: "Threshold monitors with comparison_operator \"above\" only. Up to five whole percentages of threshold_trigger_value, each from 1 to 99, at which to notify before spend reaches the amount. Omit for no warnings.",
+				ElementType: types.Int64Type,
+			},
+			"trend_basis": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Description: "Trend monitors only. The spend compared: " + strings.Join(trendBases, ", ") + ". Defaults to " + defaultTrendBasis + ".",
+				PlanModifiers: []planmodifier.String{
+					stringDefaultForDetectionType{detectionType: detectionTrend, value: defaultTrendBasis},
+				},
+			},
+			"trend_growth_pct": schema.Float64Attribute{
+				Optional:    true,
+				Description: "Trend monitors only, and required there. Growth in spend over trend_basis, in percent, that raises an incident. 0 alerts on threshold.min_cost_impact alone.",
+			},
+			"forecast_recovery_buffer_pct": schema.Float64Attribute{
+				Optional:    true,
+				Computed:    true,
+				Description: fmt.Sprintf("Forecast monitors only. How far the projection must fall back below threshold_trigger_value, in percent from 0 to 100, before an open incident counts as recovered. Defaults to %g.", defaultForecastRecoveryBufferPct),
+				PlanModifiers: []planmodifier.Float64{
+					float64DefaultForDetectionType{detectionType: detectionForecast, value: defaultForecastRecoveryBufferPct},
+				},
+			},
 			"filter": schema.MapAttribute{
 				Optional:    true,
 				Description: "Spend to watch. Map of dimension ID (e.g. \"services\", \"accounts\", or \"costcontext:Team\") to the values to match. Prefix a dimension ID with \"!\" to exclude its values, \"&\" for case-insensitive partial matching, or both. Omit to watch all spend.",
@@ -92,7 +173,7 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			},
 			"group_by": schema.ListAttribute{
 				Optional:    true,
-				Description: "Dimension ID (e.g. \"accounts\") to group by, detecting anomalies per value of that dimension. At most one dimension.",
+				Description: "Dimension ID (e.g. \"accounts\") to group by, evaluating each value of that dimension on its own. At most one dimension. Not supported on forecast monitors.",
 				ElementType: types.StringType,
 			},
 			"cost_type": schema.StringAttribute{
@@ -128,19 +209,21 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 		},
 		Blocks: map[string]schema.Block{
 			"threshold": schema.SingleNestedBlock{
-				Description: "Minimum impact for a detected anomaly to raise an incident. Omit to raise an incident for every anomaly.",
+				Description: "Anomaly and trend monitors only. On an anomaly monitor, the minimum impact for a detected anomaly to raise an incident; omit to raise one for every anomaly. " +
+					"On a trend monitor, the minimum growth in dollars that must be met along with trend_growth_pct; omit to alert on the growth percentage alone " +
+					"(CloudZero's own default for a new trend monitor is a 1000 minimum, which this resource does not apply).",
 				Attributes: map[string]schema.Attribute{
 					"min_cost_impact": schema.Float64Attribute{
 						Optional:    true,
-						Description: "Minimum daily spend above the expected range, in dollars.",
+						Description: "Anomaly monitors: minimum daily spend above the expected range, in dollars. Trend monitors: minimum growth in spend over the compared period, in dollars.",
 					},
 					"percentage": schema.Float64Attribute{
 						Optional:    true,
-						Description: "Minimum daily spend above the expected range, as a percentage of its upper end.",
+						Description: "Anomaly monitors only. Minimum daily spend above the expected range, as a percentage of its upper end.",
 					},
 					"operator": schema.StringAttribute{
 						Optional:    true,
-						Description: "How to combine min_cost_impact and percentage: AND or OR. Required when both are set, and not allowed otherwise.",
+						Description: "Anomaly monitors only. How to combine min_cost_impact and percentage: AND or OR. Required when both are set, and not allowed otherwise.",
 					},
 				},
 			},
@@ -160,6 +243,12 @@ func (r *MonitorResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			},
 		},
 	}
+}
+
+// State written before detection_type existed has no value for it, and every monitor from then is an
+// anomaly monitor. Planning "anomaly" over that null is not a change of type; planning anything else is.
+func detectionTypeRequiresReplace(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	resp.RequiresReplace = !req.StateValue.IsNull() || req.PlanValue.ValueString() != detectionAnomaly
 }
 
 func (r *MonitorResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -186,6 +275,15 @@ func (r *MonitorResource) ValidateConfig(ctx context.Context, req resource.Valid
 	resp.Diagnostics.Append(validateMonitor(ctx, config)...)
 }
 
+// The framework marks updated_at unknown only when the config itself differs from state. A default
+// planned by an attribute plan modifier (removing trend_basis from config, say) is also an update.
+func (r *MonitorResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || req.Plan.Raw.Equal(req.State.Raw) {
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("updated_at"), types.StringUnknown())...)
+}
+
 func (r *MonitorResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan MonitorResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -193,15 +291,7 @@ func (r *MonitorResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	apiReq := client.CreateMonitorRequest{
-		Name:        plan.Name.ValueString(),
-		Description: plan.Description.ValueStringPointer(),
-		CostType:    plan.CostType.ValueString(),
-		FilterSet:   expandFilter(ctx, plan.Filter, &resp.Diagnostics),
-		GroupBy:     expandGroupBy(ctx, plan.GroupBy, &resp.Diagnostics),
-		IsEnabled:   plan.Enabled.ValueBool(),
-		Threshold:   expandThreshold(plan.Threshold),
-	}
+	apiReq := buildCreateRequest(ctx, plan, &resp.Diagnostics)
 	notifications := plan.Notifications
 	channels := expandNotifications(ctx, notifications, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
