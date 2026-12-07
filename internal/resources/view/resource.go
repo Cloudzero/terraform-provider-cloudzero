@@ -302,7 +302,8 @@ func (r *ViewResource) Configure(_ context.Context, req resource.ConfigureReques
 }
 
 const notificationsUnconfirmed = "The view was saved, but CloudZero did not return its notification settings. " +
-	"State holds the configured values, which may not match the view. Run terraform apply again to retry."
+	"State holds the configured values, which may not match the view. The next terraform plan reads the settings " +
+	"again and shows a change if they were not applied."
 
 func (r *ViewResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan ViewResourceModel

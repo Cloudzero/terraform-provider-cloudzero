@@ -46,23 +46,28 @@ func TestSlackNameFromState(t *testing.T) {
 	noState := tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)}
 
 	tests := map[string]struct {
-		state tfsdk.State
-		plan  []ViewConnectionsSlackModel
-		index int
-		want  types.String
+		state  tfsdk.State
+		plan   []ViewConnectionsSlackModel
+		index  int
+		want   types.String
+		config types.String
 	}{
-		"same channel keeps its name":       {state, []ViewConnectionsSlackModel{slack("C1", unknown), slack("C2", unknown)}, 1, types.StringValue("two")},
-		"different channel is looked up":    {state, []ViewConnectionsSlackModel{slack("C1", unknown), slack("C3", unknown)}, 1, unknown},
-		"swapped channels are looked up":    {state, []ViewConnectionsSlackModel{slack("C2", unknown), slack("C1", unknown)}, 0, unknown},
-		"appended channel is looked up":     {state, []ViewConnectionsSlackModel{slack("C1", unknown), slack("C2", unknown), slack("C3", unknown)}, 2, unknown},
-		"configured name is left alone":     {state, []ViewConnectionsSlackModel{slack("C1", types.StringValue("mine"))}, 0, types.StringValue("mine")},
-		"new resource has nothing to reuse": {noState, []ViewConnectionsSlackModel{slack("C1", unknown)}, 0, unknown},
+		"name from another resource is not guessed": {state: state, plan: []ViewConnectionsSlackModel{slack("C1", unknown)}, want: unknown, config: unknown},
+		"same channel keeps its name":               {state: state, plan: []ViewConnectionsSlackModel{slack("C1", unknown), slack("C2", unknown)}, index: 1, want: types.StringValue("two")},
+		"different channel is looked up":            {state: state, plan: []ViewConnectionsSlackModel{slack("C1", unknown), slack("C3", unknown)}, index: 1, want: unknown},
+		"swapped channels are looked up":            {state: state, plan: []ViewConnectionsSlackModel{slack("C2", unknown), slack("C1", unknown)}, index: 0, want: unknown},
+		"appended channel is looked up":             {state: state, plan: []ViewConnectionsSlackModel{slack("C1", unknown), slack("C2", unknown), slack("C3", unknown)}, index: 2, want: unknown},
+		"configured name is left alone":             {state: state, plan: []ViewConnectionsSlackModel{slack("C1", types.StringValue("mine"))}, index: 0, want: types.StringValue("mine")},
+		"new resource has nothing to reuse":         {state: noState, plan: []ViewConnectionsSlackModel{slack("C1", unknown)}, index: 0, want: unknown},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			plan := tfsdk.Plan{Schema: s}
 			if diags := plan.Set(ctx, modelWithSlack(tc.plan...)); diags.HasError() {
 				t.Fatal(diags)
+			}
+			if tc.config.IsNull() && !tc.plan[tc.index].Name.IsUnknown() {
+				tc.config = tc.plan[tc.index].Name
 			}
 			namePath := path.Root("connections").AtName("slack").AtListIndex(tc.index).AtName("name")
 			var stateValue types.String
@@ -74,7 +79,7 @@ func TestSlackNameFromState(t *testing.T) {
 
 			resp := planmodifier.StringResponse{PlanValue: tc.plan[tc.index].Name}
 			slackNameFromState{}.PlanModifyString(ctx, planmodifier.StringRequest{
-				Path: namePath, Plan: plan, State: tc.state, PlanValue: tc.plan[tc.index].Name, StateValue: stateValue,
+				Path: namePath, Plan: plan, State: tc.state, PlanValue: tc.plan[tc.index].Name, StateValue: stateValue, ConfigValue: tc.config,
 			}, &resp)
 
 			if resp.Diagnostics.HasError() {
@@ -92,31 +97,33 @@ func TestKnownFromState(t *testing.T) {
 	yes, null := types.BoolValue(true), types.BoolNull()
 	unknownObj := types.ObjectUnknown(notificationsAttrTypes)
 
-	objects := map[string]struct{ state, plan, want types.Object }{
-		"set state is kept":           {notifications(yes, yes), unknownObj, notifications(yes, yes)},
-		"partly null state is reread": {notifications(yes, null), unknownObj, unknownObj},
-		"null state is reread":        {types.ObjectNull(notificationsAttrTypes), unknownObj, unknownObj},
-		"configured value wins":       {notifications(yes, yes), notifications(null, yes), notifications(null, yes)},
+	objects := map[string]struct{ state, plan, want, config types.Object }{
+		"value from another resource is not guessed": {notifications(yes, yes), unknownObj, unknownObj, unknownObj},
+		"set state is kept":                          {state: notifications(yes, yes), plan: unknownObj, want: notifications(yes, yes)},
+		"partly null state is reread":                {state: notifications(yes, null), plan: unknownObj, want: unknownObj},
+		"null state is reread":                       {state: types.ObjectNull(notificationsAttrTypes), plan: unknownObj, want: unknownObj},
+		"configured value wins":                      {state: notifications(yes, yes), plan: notifications(null, yes), want: notifications(null, yes)},
 	}
 	for name, tc := range objects {
 		t.Run("object: "+name, func(t *testing.T) {
 			resp := planmodifier.ObjectResponse{PlanValue: tc.plan}
-			knownObjectFromState{}.PlanModifyObject(ctx, planmodifier.ObjectRequest{PlanValue: tc.plan, StateValue: tc.state}, &resp)
+			knownObjectFromState{}.PlanModifyObject(ctx, planmodifier.ObjectRequest{PlanValue: tc.plan, StateValue: tc.state, ConfigValue: tc.config}, &resp)
 			if !resp.PlanValue.Equal(tc.want) {
 				t.Errorf("got %v, want %v", resp.PlanValue, tc.want)
 			}
 		})
 	}
 
-	bools := map[string]struct{ state, plan, want types.Bool }{
-		"set state is kept":     {yes, types.BoolUnknown(), yes},
-		"null state is reread":  {null, types.BoolUnknown(), types.BoolUnknown()},
-		"configured value wins": {yes, types.BoolValue(false), types.BoolValue(false)},
+	bools := map[string]struct{ state, plan, want, config types.Bool }{
+		"value from another resource is not guessed": {yes, types.BoolUnknown(), types.BoolUnknown(), types.BoolUnknown()},
+		"set state is kept":                          {state: yes, plan: types.BoolUnknown(), want: yes},
+		"null state is reread":                       {state: null, plan: types.BoolUnknown(), want: types.BoolUnknown()},
+		"configured value wins":                      {state: yes, plan: types.BoolValue(false), want: types.BoolValue(false)},
 	}
 	for name, tc := range bools {
 		t.Run("bool: "+name, func(t *testing.T) {
 			resp := planmodifier.BoolResponse{PlanValue: tc.plan}
-			knownBoolFromState{}.PlanModifyBool(ctx, planmodifier.BoolRequest{PlanValue: tc.plan, StateValue: tc.state}, &resp)
+			knownBoolFromState{}.PlanModifyBool(ctx, planmodifier.BoolRequest{PlanValue: tc.plan, StateValue: tc.state, ConfigValue: tc.config}, &resp)
 			if !resp.PlanValue.Equal(tc.want) {
 				t.Errorf("got %v, want %v", resp.PlanValue, tc.want)
 			}

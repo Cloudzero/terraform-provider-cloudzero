@@ -23,7 +23,7 @@ func (m slackNameFromState) MarkdownDescription(ctx context.Context) string {
 }
 
 func (slackNameFromState) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
-	if !req.PlanValue.IsUnknown() || req.StateValue.IsNull() {
+	if !req.PlanValue.IsUnknown() || req.ConfigValue.IsUnknown() || req.StateValue.IsNull() {
 		return
 	}
 	idPath := req.Path.ParentPath().AtName("id")
@@ -41,6 +41,9 @@ func (slackNameFromState) PlanModifyString(ctx context.Context, req planmodifier
 // knownObjectFromState and knownBoolFromState keep a stored value only when it is fully set. The
 // framework's UseStateForUnknown would also plan a stored null, and the apply then fails as
 // inconsistent once the API reports the real setting.
+//
+// Like slackNameFromState, they leave the plan unknown when the configured value is unknown: it
+// comes from another resource and may differ from the stored one once known.
 type knownObjectFromState struct{}
 
 func (knownObjectFromState) Description(context.Context) string {
@@ -52,7 +55,7 @@ func (m knownObjectFromState) MarkdownDescription(ctx context.Context) string {
 }
 
 func (knownObjectFromState) PlanModifyObject(_ context.Context, req planmodifier.ObjectRequest, resp *planmodifier.ObjectResponse) {
-	if !req.PlanValue.IsUnknown() || req.StateValue.IsNull() {
+	if !req.PlanValue.IsUnknown() || req.ConfigValue.IsUnknown() || req.StateValue.IsNull() {
 		return
 	}
 	for _, v := range req.StateValue.Attributes() {
@@ -74,7 +77,7 @@ func (m knownBoolFromState) MarkdownDescription(ctx context.Context) string {
 }
 
 func (knownBoolFromState) PlanModifyBool(_ context.Context, req planmodifier.BoolRequest, resp *planmodifier.BoolResponse) {
-	if req.PlanValue.IsUnknown() && !req.StateValue.IsNull() {
+	if req.PlanValue.IsUnknown() && !req.ConfigValue.IsUnknown() && !req.StateValue.IsNull() {
 		resp.PlanValue = req.StateValue
 	}
 }
