@@ -20,6 +20,7 @@ import (
 	"terraform-provider-cloudzero/internal/client"
 	awsaccountresource "terraform-provider-cloudzero/internal/resources/aws_account"
 	budgetresource "terraform-provider-cloudzero/internal/resources/budget"
+	costformationdefinitionresource "terraform-provider-cloudzero/internal/resources/costformation_definition"
 	insightresource "terraform-provider-cloudzero/internal/resources/insight"
 	monitorresource "terraform-provider-cloudzero/internal/resources/monitor"
 	viewresource "terraform-provider-cloudzero/internal/resources/view"
@@ -169,6 +170,7 @@ func (p *CloudZeroProvider) Resources(_ context.Context) []func() resource.Resou
 		awsaccountresource.NewAWSAccountResource,
 		viewresource.NewViewResource,
 		budgetresource.NewBudgetResource,
+		costformationdefinitionresource.NewCostFormationDefinitionResource,
 		insightresource.NewInsightResource,
 		monitorresource.NewMonitorResource,
 	}

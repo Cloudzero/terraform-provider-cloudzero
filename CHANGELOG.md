@@ -4,6 +4,7 @@
 
 FEATURES:
 
+* **New Resource:** `cloudzero_costformation_definition`: validate and publish CloudZero CostFormation YAML definitions (default or namespaced) with append-only versioning.
 * **New Resource:** `cloudzero_monitor`: manage CloudZero anomaly monitors with filters, grouping, cost type, significance threshold, and email/Slack notifications. System monitors created by CloudZero are not supported.
 
 BUG FIXES:
