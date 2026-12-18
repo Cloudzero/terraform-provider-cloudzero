@@ -1,0 +1,18 @@
+Dimensions:
+  Environment:
+    Name: Environment
+    Source: Tag:Environment
+    Transforms:
+      - Type: Lower
+    Rules:
+      - Type: Group
+        Name: Production
+        Conditions:
+          - Contains:
+              - prod
+      - Type: Group
+        Name: Staging
+        Conditions:
+          - Contains:
+              - stag
+      - Type: GroupBy
