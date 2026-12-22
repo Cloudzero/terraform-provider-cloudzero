@@ -33,9 +33,17 @@ type Client struct {
 	retryMax   time.Duration
 }
 
+// Option customizes a Client at construction time.
+type Option func(*Client)
+
+// WithHTTPTransport replaces the HTTP transport used for all requests.
+func WithHTTPTransport(rt http.RoundTripper) Option {
+	return func(c *Client) { c.httpClient.Transport = rt }
+}
+
 // New creates a new CloudZero API client.
-func New(host, apiKey, testKey, version string) *Client {
-	return &Client{
+func New(host, apiKey, testKey, version string, opts ...Option) *Client {
+	c := &Client{
 		host:    host,
 		apiKey:  apiKey,
 		testKey: testKey,
@@ -50,6 +58,10 @@ func New(host, apiKey, testKey, version string) *Client {
 		retryBase:  1 * time.Second,
 		retryMax:   30 * time.Second,
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 // isIdempotent reports whether an HTTP method is safe to retry on server errors
@@ -112,7 +124,20 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 			return fmt.Errorf("marshaling request body: %w", err)
 		}
 	}
+	return c.doRaw(ctx, method, path, bodyBytes, "application/json", defaultHTTPError, result)
+}
 
+// defaultHTTPError maps a non-2xx response to the error returned by do.
+func defaultHTTPError(statusCode int, body []byte) error {
+	if statusCode == http.StatusNotFound {
+		return &NotFoundError{Message: sanitizeErrBody(body)}
+	}
+	return fmt.Errorf("HTTP %d: %s", statusCode, sanitizeErrBody(body))
+}
+
+// doRaw sends a request with an already encoded body, retrying transient failures.
+// mapErr turns a non-2xx response into the error returned to the caller.
+func (c *Client) doRaw(ctx context.Context, method, path string, bodyBytes []byte, contentType string, mapErr func(int, []byte) error, result interface{}) error {
 	var lastErr error
 	var lastResp *http.Response
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
@@ -137,7 +162,7 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 
 		// CloudZero uses bare API key — no "Bearer" prefix
 		req.Header.Set("Authorization", c.apiKey)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 		req.Header.Set("User-Agent", c.userAgent)
 		if c.testKey != "" {
 			req.Header.Set("cloudzero-test-key", c.testKey)
@@ -164,21 +189,17 @@ func (c *Client) do(ctx context.Context, method, path string, body interface{}, 
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests:
 			// Retry 429 for any method; retryDelay will honor Retry-After.
-			lastErr = fmt.Errorf("HTTP %d: %s", resp.StatusCode, sanitizeErrBody(respBody))
+			lastErr = mapErr(resp.StatusCode, respBody)
 			lastResp = resp
 			continue
 		case resp.StatusCode >= 500 && isIdempotent(method):
 			// Retry 5xx only for idempotent methods to avoid duplicate side effects.
-			lastErr = fmt.Errorf("HTTP %d: %s", resp.StatusCode, sanitizeErrBody(respBody))
+			lastErr = mapErr(resp.StatusCode, respBody)
 			lastResp = resp
 			continue
-		case resp.StatusCode >= 500:
-			// Non-idempotent 5xx: return immediately — do not risk a duplicate write.
-			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, sanitizeErrBody(respBody))
-		case resp.StatusCode == http.StatusNotFound:
-			return &NotFoundError{Message: sanitizeErrBody(respBody)}
 		case resp.StatusCode >= 400:
-			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, sanitizeErrBody(respBody))
+			// Non-idempotent 5xx also lands here: do not risk a duplicate write.
+			return mapErr(resp.StatusCode, respBody)
 		}
 
 		if result != nil {
