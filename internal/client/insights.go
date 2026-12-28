@@ -9,7 +9,7 @@ import (
 	"net/http"
 )
 
-// Insight represents a CloudZero Insight (anomaly alert / recommendation).
+// Insight represents a CloudZero Insight (cost note, task, or recommendation).
 type Insight struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`

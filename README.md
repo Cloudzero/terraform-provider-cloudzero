@@ -57,12 +57,6 @@ resource "cloudzero_view" "engineering" {
       include_all_organizers = false
     }
   }
-
-  anomalies {
-    enabled        = true
-    threshold_type = "Percent"
-    threshold_value = 20
-  }
 }
 ```
 
@@ -121,7 +115,7 @@ The `cloudzero_aws_account` resource registers an AWS account with CloudZero aft
 
 | Resource | Description |
 |----------|-------------|
-| `cloudzero_view` | Manage Views with filters, connections, and anomaly detection |
+| `cloudzero_view` | Manage Views with filters and notification connections |
 | `cloudzero_budget` | Manage Budgets with monthly limits and alert thresholds |
 | `cloudzero_insight` | Manage Insights with status, effort, and cost impact |
 | `cloudzero_monitor` | Manage anomaly monitors with filters, grouping, thresholds, and email/Slack notifications |

@@ -27,12 +27,6 @@ resource "cloudzero_view" "engineering" {
       include_all_organizers = false
     }
   }
-
-  anomalies {
-    enabled        = true
-    threshold_type = "Percent"
-    threshold_value = 20
-  }
 }
 ```
 
@@ -47,7 +41,7 @@ resource "cloudzero_view" "engineering" {
 
 ### Optional
 
-- `anomalies` (Block, Optional) Anomaly detection configuration. (see [below for nested schema](#nestedblock--anomalies))
+- `anomalies` (Block, Optional, Deprecated) Deprecated: Legacy View anomaly detection is retired effective January 1, 2027. This block is ignored; use the cloudzero_monitor resource instead. (see [below for nested schema](#nestedblock--anomalies))
 - `connections` (Block, Optional) Notification recipients for this view. (see [below for nested schema](#nestedblock--connections))
 
 ### Read-Only
