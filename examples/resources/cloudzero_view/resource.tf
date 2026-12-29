@@ -12,10 +12,4 @@ resource "cloudzero_view" "engineering" {
       include_all_organizers = false
     }
   }
-
-  anomalies {
-    enabled        = true
-    threshold_type = "Percent"
-    threshold_value = 20
-  }
 }

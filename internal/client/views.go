@@ -16,7 +16,6 @@ type View struct {
 	PrincipalDimension string          `json:"principal_dimension"`
 	Filter             map[string][]string `json:"filter"`
 	Connections        ViewConnections `json:"connections"`
-	Anomalies          *ViewAnomalies  `json:"anomalies,omitempty"`
 	LastUpdated        string          `json:"last_updated,omitempty"`
 	LastEdited         string          `json:"last_edited,omitempty"`
 }
@@ -36,19 +35,11 @@ type ViewConnectionsSlack struct {
 	Name string `json:"name"`
 }
 
-type ViewAnomalies struct {
-	Enabled        *bool    `json:"enabled,omitempty"`
-	ThresholdType  string   `json:"threshold_type,omitempty"`
-	ThresholdValue *int     `json:"threshold_value,omitempty"`
-	MinCostImpact  *float64 `json:"min_cost_impact,omitempty"`
-}
-
 type CreateViewRequest struct {
 	Name               string              `json:"name"`
 	PrincipalDimension string              `json:"principal_dimension"`
 	Filter             map[string][]string `json:"filter"`
 	Connections        ViewConnections     `json:"connections"`
-	Anomalies          *ViewAnomalies      `json:"anomalies,omitempty"`
 }
 
 type UpdateViewRequest struct {
@@ -56,7 +47,6 @@ type UpdateViewRequest struct {
 	PrincipalDimension *string             `json:"principal_dimension,omitempty"`
 	Filter             map[string][]string `json:"filter,omitempty"`
 	Connections        *ViewConnections    `json:"connections,omitempty"`
-	Anomalies          *ViewAnomalies      `json:"anomalies,omitempty"`
 }
 
 func (c *Client) CreateView(ctx context.Context, req CreateViewRequest) (*View, error) {

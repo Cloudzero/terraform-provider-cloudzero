@@ -51,32 +51,6 @@ func expandConnections(ctx context.Context, c *ViewConnectionsModel, diags *diag
 	return result
 }
 
-func expandAnomalies(a *ViewAnomaliesModel) *client.ViewAnomalies {
-	if a == nil {
-		return nil
-	}
-
-	result := &client.ViewAnomalies{}
-
-	if !a.Enabled.IsNull() && !a.Enabled.IsUnknown() {
-		v := a.Enabled.ValueBool()
-		result.Enabled = &v
-	}
-	if !a.ThresholdType.IsNull() && !a.ThresholdType.IsUnknown() {
-		result.ThresholdType = a.ThresholdType.ValueString()
-	}
-	if !a.ThresholdValue.IsNull() && !a.ThresholdValue.IsUnknown() {
-		v := int(a.ThresholdValue.ValueInt64())
-		result.ThresholdValue = &v
-	}
-	if !a.MinCostImpact.IsNull() && !a.MinCostImpact.IsUnknown() {
-		v := a.MinCostImpact.ValueFloat64()
-		result.MinCostImpact = &v
-	}
-
-	return result
-}
-
 func flattenView(ctx context.Context, view *client.View, model *ViewResourceModel, diags *diag.Diagnostics) {
 	model.ID = types.StringValue(view.ID)
 	model.Name = types.StringValue(view.Name)
@@ -121,19 +95,6 @@ func flattenView(ctx context.Context, view *client.View, model *ViewResourceMode
 		})
 	}
 
-	// Flatten anomalies — only populate if the user configured the block
-	if view.Anomalies != nil && model.Anomalies != nil {
-		if view.Anomalies.Enabled != nil {
-			model.Anomalies.Enabled = types.BoolValue(*view.Anomalies.Enabled)
-		}
-		if view.Anomalies.ThresholdType != "" {
-			model.Anomalies.ThresholdType = types.StringValue(view.Anomalies.ThresholdType)
-		}
-		if view.Anomalies.ThresholdValue != nil {
-			model.Anomalies.ThresholdValue = types.Int64Value(int64(*view.Anomalies.ThresholdValue))
-		}
-		if view.Anomalies.MinCostImpact != nil {
-			model.Anomalies.MinCostImpact = types.Float64Value(*view.Anomalies.MinCostImpact)
-		}
-	}
+	// Legacy view anomalies are retired effective Jan 1, 2027; leave any
+	// deprecated model.Anomalies block untouched in state to avoid drift.
 }

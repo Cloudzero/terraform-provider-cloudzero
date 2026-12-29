@@ -136,7 +136,8 @@ func (r *ViewResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				},
 			},
 			"anomalies": schema.SingleNestedBlock{
-				Description: "Anomaly detection configuration.",
+				DeprecationMessage: "Legacy View anomaly detection is retired effective January 1, 2027. This block is ignored and no longer sent to the CloudZero API. Use the cloudzero_monitor resource instead.",
+				Description:        "Deprecated: Legacy View anomaly detection is retired effective January 1, 2027. This block is ignored; use the cloudzero_monitor resource instead.",
 				Attributes: map[string]schema.Attribute{
 					"enabled": schema.BoolAttribute{
 						Optional:    true,
@@ -189,7 +190,6 @@ func (r *ViewResource) Create(ctx context.Context, req resource.CreateRequest, r
 		PrincipalDimension: plan.PrincipalDimension.ValueString(),
 		Filter:             expandFilter(ctx, plan.Filter, &resp.Diagnostics),
 		Connections:        expandConnections(ctx, plan.Connections, &resp.Diagnostics),
-		Anomalies:          expandAnomalies(plan.Anomalies),
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -248,7 +248,6 @@ func (r *ViewResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 	conns := expandConnections(ctx, plan.Connections, &resp.Diagnostics)
 	apiReq.Connections = &conns
-	apiReq.Anomalies = expandAnomalies(plan.Anomalies)
 	if resp.Diagnostics.HasError() {
 		return
 	}
